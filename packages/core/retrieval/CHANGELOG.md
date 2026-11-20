@@ -1,5 +1,14 @@
 # @gonk/retrieval
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @gonk/store@0.13.5
+  - @gonk/auth@0.13.5
+  - @gonk/context@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

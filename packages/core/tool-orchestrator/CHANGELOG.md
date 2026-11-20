@@ -1,5 +1,12 @@
 # @gonk/tool-orchestrator
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @gonk/tool-registry@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

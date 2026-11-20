@@ -1,5 +1,14 @@
 # @gonk/tool-registry-mcp
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @gonk/tool-registry@0.13.5
+  - @gonk/auth@0.13.5
+  - @gonk/tool-orchestrator@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

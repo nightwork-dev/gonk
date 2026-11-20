@@ -1,5 +1,16 @@
 # @gonk/extension-spec-claude
 
+## 0.13.5
+
+### Patch Changes
+
+- Host storage for the Claude and Codex knowing plugins and the Codex skill journal (`acquireClaudeStorage`, and `knowing` and `skill-creator` consumers for `acquireCodexStorage`). `@gonk/scope` adds `resolveProviderSettings` and `resolveSecretRef`; `@gonk/utils/path` adds `assertSafeIdSegment` and `isSafeIdSegment`.
+- Updated dependencies []:
+  - @gonk/scope@0.13.5
+  - @gonk/utils@0.13.5
+  - @gonk/store@0.13.5
+  - @gonk/extension-spec@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

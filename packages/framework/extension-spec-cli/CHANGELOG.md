@@ -1,5 +1,16 @@
 # @gonk/extension-spec-cli
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @gonk/scope@0.13.5
+  - @gonk/tool-registry-pi@0.13.5
+  - @gonk/tool-registry@0.13.5
+  - @gonk/extension-spec@0.13.5
+  - @gonk/extension-spec-pi@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

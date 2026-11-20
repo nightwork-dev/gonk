@@ -1,5 +1,13 @@
 # @gonk/store
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @gonk/scope@0.13.5
+  - @gonk/utils@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes
