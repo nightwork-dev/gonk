@@ -48,3 +48,5 @@ export { resolveSessionId, resolveStableSessionId, sessionMemoryDbPath } from ".
 export type { SessionMemoryDbPathOptions } from "./session-id.ts";
 export { workspaceMemoryDbPath } from "./workspace-memory-db-path.ts";
 export type { WorkspaceMemoryDbPathOptions } from "./workspace-memory-db-path.ts";
+export { resolveProviderSettings, resolveSecretRef } from "./provider-settings.ts";
+export type { ProviderEndpointConfig, ResolvedProviderSettings } from "./provider-settings.ts";

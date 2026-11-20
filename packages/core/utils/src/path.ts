@@ -62,3 +62,20 @@ export function safeKeyPath(root: string, subDir: string, key: string): string {
   const clean = segs.filter((s) => s !== "" && s !== ".");
   return [stripTrailingSep(root), subDir, ...clean].join("/");
 }
+
+const SAFE_ID_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/** True when `id` is one safe store or path segment: only `[A-Za-z0-9._-]`,
+ *  not empty, and no `..` anywhere in it. */
+export function isSafeIdSegment(id: string): boolean {
+  return SAFE_ID_SEGMENT.test(id) && !id.includes("..");
+}
+
+/** Throw unless `id` is one safe store or path segment (see
+ *  {@link isSafeIdSegment}). `label` names the id in the message, for example
+ *  `jobId` or `message id`. Use it on any id that becomes a key or file name. */
+export function assertSafeIdSegment(id: string, label: string): void {
+  if (!isSafeIdSegment(id)) {
+    throw new Error(`invalid ${label} (must match [A-Za-z0-9._-] with no ".."): ${JSON.stringify(id)}`);
+  }
+}

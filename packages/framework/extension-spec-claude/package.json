@@ -19,6 +19,10 @@
     "./placement": {
       "types": "./dist/placement.d.ts",
       "import": "./dist/placement.js"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "import": "./dist/storage.js"
     }
   },
   "main": "./dist/index.js",
@@ -38,6 +42,8 @@
   },
   "dependencies": {
     "@gonk/extension-spec": "workspace:*",
+    "@gonk/scope": "workspace:*",
+    "@gonk/store": "workspace:*",
     "@gonk/utils": "workspace:*"
   },
   "devDependencies": {

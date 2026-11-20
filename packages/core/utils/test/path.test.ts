@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { safeJoin, safeKeyPath } from "../src/path.ts";
+import { assertSafeIdSegment, isSafeIdSegment, safeJoin, safeKeyPath } from "../src/path.ts";
 
 const ROOT = "/srv/app";
 
@@ -43,5 +43,23 @@ describe("safeKeyPath", () => {
   });
   it("rejects a traversing key", () => {
     expect(() => safeKeyPath(ROOT, "blobs", "../escape")).toThrow(/escapes root/);
+  });
+});
+
+describe("assertSafeIdSegment", () => {
+  it("accepts a plain id", () => {
+    expect(() => assertSafeIdSegment("job-1.a_b", "jobId")).not.toThrow();
+  });
+  it("rejects a separator, an empty id and a `..` run, naming the label", () => {
+    expect(() => assertSafeIdSegment("a/b", "jobId")).toThrow(
+      'invalid jobId (must match [A-Za-z0-9._-] with no ".."): "a/b"',
+    );
+    expect(() => assertSafeIdSegment("", "runId")).toThrow(/invalid runId/);
+    expect(() => assertSafeIdSegment("a..b", "id")).toThrow(/invalid id/);
+    expect(() => assertSafeIdSegment("..", "id")).toThrow(/invalid id/);
+  });
+  it("isSafeIdSegment answers without throwing", () => {
+    expect(isSafeIdSegment("ok.1")).toBe(true);
+    expect(isSafeIdSegment("not ok")).toBe(false);
   });
 });

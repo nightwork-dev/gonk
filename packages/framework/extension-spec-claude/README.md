@@ -66,6 +66,22 @@ import { runClaudeHook } from "@gonk/extension-spec-claude";
 import type { ClaudeHookContext } from "@gonk/extension-spec-claude";
 ```
 
+## Storage
+
+`@gonk/extension-spec-claude/storage` gives a Claude plugin its state through
+the host, the way `@gonk/extension-spec-pi/storage` and
+`@gonk/extension-spec-codex/storage` do for theirs. A plugin names what it is
+(`consumer: "knowing"`) and gets a lease on the same SQLite file Pi uses for
+that home, so both hosts read one memory.
+
+```ts
+import { acquireClaudeStorage } from "@gonk/extension-spec-claude/storage";
+
+const lease = acquireClaudeStorage({ consumer: "knowing", env });
+lease.source.kv("global"); // the tier's store
+lease.close();
+```
+
 ## Entry points
 
 ```ts

@@ -508,6 +508,12 @@ importers:
       '@gonk/extension-spec':
         specifier: workspace:*
         version: link:../extension-spec
+      '@gonk/scope':
+        specifier: workspace:*
+        version: link:../../core/scope
+      '@gonk/store':
+        specifier: workspace:*
+        version: link:../../core/store
       '@gonk/utils':
         specifier: workspace:*
         version: link:../../core/utils
@@ -574,6 +580,9 @@ importers:
         specifier: workspace:*
         version: link:../../core/utils
     devDependencies:
+      '@mirk/store':
+        specifier: 'catalog:'
+        version: 0.14.0(better-sqlite3@13.0.3)
       '@types/node':
         specifier: 'catalog:'
         version: 22.19.17

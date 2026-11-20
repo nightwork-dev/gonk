@@ -1,9 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { FsScopeStore } from "@gonk/scope";
+import { SqliteAdapter } from "@mirk/store/sqlite";
 import { acquirePiStorage } from "../../extension-spec-pi/src/storage.ts";
 
 import { acquireCodexStorage } from "../src/storage.ts";
@@ -63,5 +64,47 @@ describe("Codex host storage", () => {
     expect(pi.state.kv("session", "inbox").get("synthetic-message")).toEqual({ status: "resolved" });
     codex.close();
     pi.close();
+  });
+});
+
+describe("Codex knowing and skill storage", () => {
+  it("shares Pi's knowing memory file for the same home", () => {
+    const { env } = fixture();
+    const pi = acquirePiStorage({ consumer: "knowing", env });
+    pi.source.kv("global").set("memory:k", { text: "from pi" });
+    const codex = acquireCodexStorage({ consumer: "knowing", env });
+    expect(codex.source.kv("global")).toBe(pi.source.kv("global"));
+    expect(codex.source.kv("global").get("memory:k")).toEqual({ text: "from pi" });
+    codex.close();
+    pi.close();
+  });
+
+  it("keeps using an existing memory-state/state.db", () => {
+    const { env } = fixture();
+    const legacy = join(env.homeRoot, ".agents", "memory-state", "state.db");
+    mkdirSync(dirname(legacy), { recursive: true });
+    const seed = new SqliteAdapter({ path: legacy });
+    seed.kv.set("seeded", 1);
+    seed.close();
+    const codex = acquireCodexStorage({ consumer: "knowing", env });
+    expect(codex.source.kv("global").get("seeded")).toBe(1);
+    codex.close();
+  });
+
+  it("gives skill-creator memory-only state for a tier with no home", () => {
+    const { env } = fixture();
+    const codex = acquireCodexStorage({ consumer: "skill-creator", env });
+    const persona = codex.source.kv("persona");
+    persona.set("journal", 1);
+    expect(codex.source.kv("persona").get("journal")).toBe(1);
+    expect(existsSync(join(env.homeRoot, ".agents", "store", "skills", "state.db"))).toBe(false);
+    codex.close();
+  });
+
+  it("refuses knowing state for a tier with no home", () => {
+    const { env } = fixture();
+    const codex = acquireCodexStorage({ consumer: "knowing", env });
+    expect(() => codex.source.kv("persona")).toThrow(/no configured home for tier 'persona'/);
+    codex.close();
   });
 });

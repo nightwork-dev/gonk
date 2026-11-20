@@ -7,6 +7,7 @@ export default defineConfig({
     materialize: "src/materialize.ts",
     placement: "src/placement.ts",
     "run-hook": "src/run-hook.ts",
+    storage: "src/storage.ts",
     "bin/gonk-claude-hook": "src/bin/gonk-claude-hook.ts",
   },
   format: ["esm"],

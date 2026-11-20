@@ -47,6 +47,14 @@ Existing gonk Codex packages use ESM MCP servers launched by Node:
 `gonk-<spec.id>` so Codex server identity stays distinct from Claude's bare
 capability keys.
 
+## Storage
+
+`@gonk/extension-spec-codex/storage` gives a Codex plugin its state through the
+host. `acquireCodexStorage({ consumer, env })` takes `jobs`, `comms`, `knowing`
+or `skill-creator`, and leases the same SQLite file Pi uses for that consumer
+and home. `skill-creator` gets an in-memory store for a tier with no home;
+the others throw.
+
 ## Hook convention and cache epochs
 
 When `spec.hooks` contains recognized portable events, the materializer writes

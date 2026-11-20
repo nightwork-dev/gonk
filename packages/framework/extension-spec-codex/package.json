@@ -51,6 +51,7 @@
     "@gonk/utils": "workspace:*"
   },
   "devDependencies": {
+    "@mirk/store": "catalog:",
     "@types/node": "catalog:",
     "tsup": "catalog:",
     "typescript": "catalog:",

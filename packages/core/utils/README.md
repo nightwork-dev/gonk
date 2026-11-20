@@ -26,6 +26,8 @@ safeKeyPath("/data", "kv", "prefs");    // → "/data/kv/prefs"
 | --- | --- |
 | `safeJoin(root, rel)` | Resolves `rel` under `root` and throws if the result leaves `root`. A `..` that stays inside is allowed. |
 | `safeKeyPath(root, subDir, key)` | A stricter version for storage keys. It refuses any absolute key or `..`, so a key maps to exactly one path. |
+| `assertSafeIdSegment(id, label)` | Throws unless `id` is one safe key or file name: only `[A-Za-z0-9._-]`, not empty, no `..`. `label` names the id in the message. |
+| `isSafeIdSegment(id)` | The same test, as a boolean. |
 
 This entry imports no `node:*` modules and does not use `process`, so it
 bundles for browsers and edge runtimes as it is. It treats both `/` and `\` as

@@ -89,6 +89,20 @@ Symbolic links are resolved, and a folder reached by two paths is read once.
   tier home and inside its roots. The first three describe context; `SOUL.md`,
   `PERSONA.md` and `AGENT.md` describe a persona.
 
+## Provider settings
+
+Capabilities that call a model provider read their settings the same way:
+
+```ts
+import { resolveProviderSettings, resolveSecretRef } from "@gonk/scope";
+
+const p = resolveProviderSettings(scope, "embedding", { baseURL: "http://localhost:10650/v1", model: "bge-m3" });
+// p.providerName: `embedding.provider`, or "default"
+// p.base:         the entry of that name in `embedding.providers`, or the fallback
+// p.baseURL, p.model, p.apiKey: `embedding.baseURL` (and so on), else p.base's
+const key = resolveSecretRef(p.apiKey); // "env:NAME" reads NAME from the environment
+```
+
 ## Entry points
 
 | Import | Contents |

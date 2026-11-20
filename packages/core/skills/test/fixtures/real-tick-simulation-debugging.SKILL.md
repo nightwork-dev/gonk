@@ -16,7 +16,7 @@ created_at: 2026-07-21T22:04:05.298Z
 updated_at: 2026-07-21T22:04:05.298Z
 agent_created: true
 provenance:
-  repo: /home/agent/prototypes/playground
+  repo: /home/user/prototypes/playground
   anchors:
     - WorldEngine
     - STORAGE_KEYS
