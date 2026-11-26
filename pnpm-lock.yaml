@@ -539,6 +539,12 @@ importers:
       '@gonk/extension-spec':
         specifier: workspace:*
         version: link:../extension-spec
+      '@gonk/scope':
+        specifier: workspace:*
+        version: link:../../core/scope
+      '@gonk/store':
+        specifier: workspace:*
+        version: link:../../core/store
       '@gonk/utils':
         specifier: workspace:*
         version: link:../../core/utils
@@ -561,18 +567,12 @@ importers:
       '@gonk/extension-spec':
         specifier: workspace:*
         version: link:../extension-spec
-      '@gonk/extension-spec-pi':
-        specifier: workspace:*
-        version: link:../extension-spec-pi
       '@gonk/scope':
         specifier: workspace:*
         version: link:../../core/scope
       '@gonk/tool-registry':
         specifier: workspace:*
         version: link:../../core/tool-registry
-      '@gonk/tool-registry-pi':
-        specifier: workspace:*
-        version: link:../../adapters/tool-registry-pi
       '@inquirer/prompts':
         specifier: 'catalog:'
         version: 7.10.1(@types/node@22.19.17)

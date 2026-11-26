@@ -23,8 +23,8 @@ import type { HostCapabilityProfile } from "@gonk/extension-spec";
  *  - `scheduling: "none"` — no host-side cron/schedule primitive is
  *    materialized or consumed here.
  *  - `executionLocality: "out-of-process"` — each hook invocation spawns
- *    the generated `gonk-codex-hook.mjs` runner as a separate process
- *    (see `materialize.ts`'s `renderHookRunner`). */
+ *    the plugin's bundled ESM `dist/hook-runner.mjs` runner as a separate
+ *    process (`runCodexHookCli`). */
 export const CODEX_HOST_PROFILE: HostCapabilityProfile = {
   host: "codex",
   enforcement: "observe-only",

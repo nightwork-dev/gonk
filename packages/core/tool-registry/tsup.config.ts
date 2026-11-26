@@ -16,6 +16,7 @@ export default defineConfig({
     lifecycle: "src/lifecycle.ts",
     security: "src/security.ts",
     "async-dispatch": "src/async-dispatch.ts",
+    "process-registry": "src/process-registry.ts",
   },
   format: ["esm"],
   dts: true,

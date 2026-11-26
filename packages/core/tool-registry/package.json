@@ -58,6 +58,10 @@
     "./async-dispatch": {
       "types": "./dist/async-dispatch.d.ts",
       "import": "./dist/async-dispatch.js"
+    },
+    "./process-registry": {
+      "types": "./dist/process-registry.d.ts",
+      "import": "./dist/process-registry.js"
     }
   },
   "main": "./dist/index.js",

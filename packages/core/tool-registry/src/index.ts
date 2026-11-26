@@ -124,3 +124,17 @@ export type {
   ToolResourceResolutionRequest,
   ToolResourceResolver,
 } from "./security.ts";
+
+export {
+  clearGonkExtensions,
+  clearGonkTools,
+  findGonkExtension,
+  findGonkTool,
+  listGonkExtensions,
+  listGonkTools,
+  probeReadiness,
+  recordGonkExtension,
+  recordGonkTool,
+  type CapabilityReport,
+  type GonkExtensionRecord,
+} from "./process-registry.ts";

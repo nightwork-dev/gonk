@@ -1,7 +1,9 @@
 import type { ScopeStore } from "@gonk/scope";
-import type { ExtensionSpec } from "@gonk/extension-spec";
-import { buildCommandHandler } from "@gonk/extension-spec-pi";
-import { recordGonkExtension } from "@gonk/tool-registry-pi";
+import {
+  buildCommandHandler,
+  recordGonkExtension,
+  type ExtensionSpec,
+} from "@gonk/extension-spec";
 
 import type {
   CliRuntime,

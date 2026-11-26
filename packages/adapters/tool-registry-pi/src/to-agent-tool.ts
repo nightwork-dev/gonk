@@ -2,70 +2,116 @@
  * `toAgentTool` — converts a `@gonk/tool-registry` ToolDefinition into a
  * `pi-agent-core` AgentTool.
  *
- * Hoisted from the parallel implementations in `@gonk/pi-curator` and
- * `@gonk/pi-rlm`, which previously kept verbatim copies of the same
- * converter. The original copies sat alongside `PiAuxClient`, but the
- * conversion logic itself doesn't depend on PiAuxClient — it's a pure
- * mapping from substrate ToolDefinition shape to pi-agent-core AgentTool
- * shape. Centralizing here lets future Pi-extension AuxClients (curator,
- * rlm, anything that drives a `pi-agent-core.Agent` directly) share one
- * implementation, so a fix lands once.
- *
- * The converter is structured-only with respect to its callers — it knows
- * `ToolDefinition` (substrate type) and `AgentTool`/`AgentToolResult`
- * (pi-agent-core type), nothing about the wider AuxClient.
+ * Routes every execution through `ToolRegistry` so explicit `auth` (GR-83),
+ * `security` (approval/authorization), Standard Schema validation, receipts,
+ * and structured `{ type: "error" }` event surfacing are never bypassed.
  */
 
+import type { AuthContext } from "@gonk/auth";
+import type { ScopeStore } from "@gonk/scope";
 import {
   formatToolDescription,
+  makeBaseContext,
   projectToolResultReceipt,
+  ToolRegistry,
+  type Logger,
   type ToolDefinition,
+  type ToolEvent,
+  type ToolRegistrySecurityOptions,
   type ToolResultMetadata,
 } from "@gonk/tool-registry";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 
-export interface ToAgentToolOptions {
-  /** Tag interpolated into the error thrown when a ToolDefinition handler
-   *  attempts `ctx.invoke`. Lets callers (curator vs rlm vs anything else)
-   *  produce a recognizable trace when a tool reaches for cross-tool
-   *  invocation that isn't wired in their aux loop. Defaults to
-   *  "pi-agent-core aux loop". */
+interface ToAgentToolBaseOptions {
+  /** Principal bound once for every tool call (GR-83: "explicit once, ambient never").
+   *  Pass `ownerPrincipal(process.env)` (`@gonk/auth`) for a single-human local
+   *  host or a transport-authenticated principal. */
+  auth: AuthContext;
+  /** Optional scope binding forwarded onto `ctx.scope`. */
+  scope?: ScopeStore;
+  /** Optional logger forwarded onto `ctx.log`. */
+  log?: Logger;
+  /** Optional working directory forwarded onto `ctx.cwd`. */
+  cwd?: string;
+  /** Optional environment map forwarded onto `ctx.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Retained for backwards compatibility with callers that previously supplied
+   *  an aux-loop label. */
   invokeContextLabel?: string;
 }
 
+export type ToAgentToolOptions = ToAgentToolBaseOptions &
+  (
+    | {
+        /** Approval and authorization policy for the isolated `ToolRegistry`
+         *  created to execute `tool`. */
+        security: ToolRegistrySecurityOptions;
+        registry?: ToolRegistry;
+      }
+    | {
+        /** Pre-configured `ToolRegistry` to route execution through. When
+         *  `tool` is not yet registered on it, `toAgentTool` registers it. */
+        registry: ToolRegistry;
+        security?: ToolRegistrySecurityOptions;
+      }
+  );
+
+/** @deprecated Pass explicit `{ auth, security }` or `{ auth, registry }` via
+ *  `ToAgentToolOptions`. Calling `execute()` on an AgentTool created without
+ *  explicit `auth` and `security`/`registry` fails closed instead of bypassing
+ *  `ToolRegistry`. */
+export interface LegacyToAgentToolOptions {
+  invokeContextLabel?: string;
+}
+
+const noopLogger: Logger = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
 /**
  * Translate a `@gonk/tool-registry` ToolDefinition into pi-agent-core's
- * `AgentTool`. The AgentTool's `execute` runs the substrate's typed handler
- * in-process and wraps the return value into pi-agent-core's
- * `AgentToolResult` shape (content + details).
- *
- * Notes:
- * - pi-agent-core requires `parameters` to be a typebox `TSchema`. The
- *   substrate's `inputJsonSchema` is plain JSON Schema; we hand it through
- *   (typebox values are valid JSON Schema, and pi-agent-core forwards the
- *   object to providers as-is). When `inputJsonSchema` is absent we fall
- *   back to a permissive any-object schema so the LLM still sees a tool
- *   rather than nothing — without this fallback an undeclared
- *   `parameters` would knock the tool out of the model's tool list.
- * - The handler may return either `Promise<ToolResult>` or
- *   `AsyncIterable<ToolEvent>`. We await the promise form directly and walk
- *   the async-iterable form picking up the last `result` event.
- * - The handler's payload is exposed both as `details` (round-tripped to
- *   the AuxClient transcript parser) and serialized as `content[0].text`
- *   (so providers that only inspect content still see the result).
+ * `AgentTool`. Execution routes through `ToolRegistry.invoke(...)` with
+ * explicit `auth` + `security` (or a pre-configured `registry`), and surfaces
+ * `{ type: "error" }` events as `AgentToolResult` with `isError: true`.
  */
 export function toAgentTool(
   tool: ToolDefinition,
-  opts: ToAgentToolOptions = {},
+  opts: ToAgentToolOptions,
+): AgentTool<any, unknown>;
+/**
+ * @deprecated Migrate callers to `toAgentTool(tool, { auth, security })` or
+ * `toAgentTool(tool, { auth, registry })`. Metadata fields (`name`, `label`,
+ * `description`, `parameters`) remain readable, but invoking `execute()`
+ * without explicit `auth` and `security`/`registry` throws fail-closed.
+ */
+export function toAgentTool(
+  tool: ToolDefinition,
+  opts?: LegacyToAgentToolOptions,
+): AgentTool<any, unknown>;
+export function toAgentTool(
+  tool: ToolDefinition,
+  opts: Partial<ToAgentToolOptions> = {},
 ): AgentTool<any, unknown> {
   const parameters = tool.inputJsonSchema
     ? (tool.inputJsonSchema as never)
     : Type.Object({}, { additionalProperties: true });
 
-  const invokeLabel = opts.invokeContextLabel ?? "pi-agent-core aux loop";
+  const log = opts.log ?? noopLogger;
+  const resolvedDescription = resolveAdvertisedDescription(tool, log);
 
-  const resolvedDescription = resolveAdvertisedDescription(tool);
+  let resolvedRegistry: ToolRegistry | undefined = opts.registry;
+  if (resolvedRegistry) {
+    if (!resolvedRegistry.has(tool.name)) {
+      resolvedRegistry.register(tool);
+    }
+  } else if (opts.security !== undefined) {
+    resolvedRegistry = new ToolRegistry({ security: opts.security });
+    resolvedRegistry.register(tool);
+  }
 
   return {
     name: tool.name,
@@ -75,25 +121,105 @@ export function toAgentTool(
       formatToolDescription({ ...tool, description: resolvedDescription }),
     ),
     parameters,
-    async execute(_toolCallId, params, signal) {
-      const ctx = makeMinimalCtx(
-        signal ?? new AbortController().signal,
-        invokeLabel,
-      );
-      const handlerResult = (
-        tool as ToolDefinition<unknown, unknown>
-      ).handler(params as unknown, ctx as never);
-      const outcome = await unwrapHandlerReturn(handlerResult);
+    async execute(_toolCallId, params, signal, onUpdate) {
+      if (!opts.auth) {
+        throw new Error(
+          `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry (GR-83). Pass { auth, security } or { auth, registry }.`,
+        );
+      }
+      if (!resolvedRegistry) {
+        throw new Error(
+          `toAgentTool('${tool.name}') requires explicit \`security\` (ToolRegistrySecurityOptions) or a pre-configured \`registry\` to execute through ToolRegistry.`,
+        );
+      }
+
+      const baseCtx = makeBaseContext({
+        signal: signal ?? new AbortController().signal,
+        log,
+        auth: opts.auth,
+        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
+        ...(opts.env !== undefined ? { env: opts.env } : {}),
+      });
+
+      const ctx = {
+        ...baseCtx,
+        ...(opts.scope ? { scope: opts.scope } : {}),
+        ...(onUpdate
+          ? {
+              notify: (event: ToolEvent) => {
+                if (event.type === "progress") {
+                  onUpdate(toProgressUpdate(event.message, event.percent));
+                } else if (event.type === "log") {
+                  log[event.level](event.message, event.meta);
+                }
+              },
+            }
+          : {}),
+      };
+
+      let resultData: unknown;
+      let resultMetadata: ToolResultMetadata | undefined;
+      let errorEvent: { code: string; message: string; details?: unknown } | undefined;
+
+      for await (const ev of resolvedRegistry.invoke(tool.name, params, ctx)) {
+        switch (ev.type) {
+          case "progress":
+            onUpdate?.(toProgressUpdate(ev.message, ev.percent));
+            break;
+          case "data":
+            onUpdate?.({
+              content: [{ type: "text", text: stringifyChunk(ev.chunk) }],
+              details: { progress: true, chunk: ev.chunk },
+            });
+            break;
+          case "log":
+            log[ev.level](ev.message, ev.meta);
+            break;
+          case "result":
+            resultData = ev.data;
+            if (ev.metadata !== undefined) resultMetadata = ev.metadata;
+            break;
+          case "error":
+            errorEvent = {
+              code: ev.code,
+              message: ev.message,
+              ...(ev.details !== undefined ? { details: ev.details } : {}),
+            };
+            break;
+        }
+      }
+
+      if (errorEvent) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `[${errorEvent.code}] ${errorEvent.message}`,
+            },
+            ...(errorEvent.details !== undefined
+              ? [
+                  {
+                    type: "text" as const,
+                    text: JSON.stringify(errorEvent.details, null, 2),
+                  },
+                ]
+              : []),
+          ],
+          details: { error: errorEvent },
+        };
+      }
+
       const details =
-        outcome.metadata === undefined
-          ? outcome.data
+        resultMetadata === undefined
+          ? resultData
           : {
-              data: outcome.data,
-              metadata: outcome.metadata,
-              receipt: projectToolResultReceipt(outcome.metadata),
+              data: resultData,
+              metadata: resultMetadata,
+              receipt: projectToolResultReceipt(resultMetadata),
             };
       const result: AgentToolResult<unknown> = {
-        content: [{ type: "text", text: JSON.stringify(outcome.data) }],
+        content: [{ type: "text", text: JSON.stringify(resultData) ?? "" }],
         details,
       };
       return result;
@@ -149,57 +275,26 @@ export function resolveAdvertisedDescription(
   return tool.description;
 }
 
-/** Resolve a substrate handler's `Promise<ToolResult> | AsyncIterable<ToolEvent>`
- *  return shape down to a single payload. Promise form unwraps to `.data`;
- *  iterable form returns the last `result` event's `data`. */
-async function unwrapHandlerReturn(
-  ret: ReturnType<ToolDefinition<unknown, unknown>["handler"]>,
-): Promise<{ data: unknown; display?: unknown; metadata?: ToolResultMetadata }> {
-  const isPromise =
-    ret !== null &&
-    typeof ret === "object" &&
-    typeof (ret as { then?: unknown }).then === "function";
-  if (isPromise) {
-    const settled = (await ret) as { data: unknown };
-    return settled;
-  }
-  let captured: { data: unknown; display?: unknown; metadata?: ToolResultMetadata } | undefined;
-  for await (const ev of ret as AsyncIterable<{ type: string; data?: unknown }>) {
-    if (ev.type === "result") {
-      captured = {
-        data: ev.data,
-        ...((ev as { display?: unknown }).display === undefined
-          ? {}
-          : { display: (ev as { display?: unknown }).display }),
-        ...((ev as { metadata?: ToolResultMetadata }).metadata === undefined
-          ? {}
-          : { metadata: (ev as { metadata?: ToolResultMetadata }).metadata }),
-      };
-    }
-  }
-  return captured ?? { data: undefined };
+function toProgressUpdate(
+  message: string | undefined,
+  percent: number | undefined,
+): AgentToolResult<unknown> {
+  const text = message ?? (percent !== undefined ? `${percent}%` : "…");
+  return {
+    content: [{ type: "text", text }],
+    details: {
+      progress: true,
+      ...(message !== undefined ? { message } : {}),
+      ...(percent !== undefined ? { percent } : {}),
+    },
+  };
 }
 
-/** Minimum `ToolContext` for handler execution. Substrate handlers driven
- *  through this converter do not get cross-tool invocation — pi-agent-core's
- *  AgentTool surface is a single-call execute, so `ctx.invoke` throws with
- *  an informative `invokeContextLabel` so the caller can locate which
- *  loop/extension hit the limitation. Every other field on `ToolContext`
- *  is populated so handlers don't fault on undefined accesses. */
-function makeMinimalCtx(
-  signal: AbortSignal,
-  invokeContextLabel: string,
-): Record<string, unknown> {
-  return {
-    signal,
-    log: { debug() {}, info() {}, warn() {}, error() {} },
-    cwd: process.cwd(),
-    env: process.env as Readonly<Record<string, string | undefined>>,
-    invoke: () => {
-      throw new Error(
-        `ctx.invoke is not available inside the ${invokeContextLabel}`,
-      );
-    },
-    callStack: [] as readonly string[],
-  };
+function stringifyChunk(chunk: unknown): string {
+  if (typeof chunk === "string") return chunk;
+  try {
+    return JSON.stringify(chunk);
+  } catch {
+    return String(chunk);
+  }
 }

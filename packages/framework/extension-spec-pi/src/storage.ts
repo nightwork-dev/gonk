@@ -1,52 +1,35 @@
 import {
-  acquireHostStorage,
+  acquireDefaultHostStorage,
   resolveHostRuntimeRoot,
-  type AcquireBoundHostStorageOptions,
-  type AcquireHostStorageOptions,
+  type AcquireBoundDefaultHostStorageOptions,
+  type AcquireDefaultHostStorageOptions,
+  type DefaultStorageConsumer,
   type HostBoundStorageLease,
   type HostStorageLease,
-  type HostStoragePolicy,
 } from "@gonk/store/host-storage";
-import type { ScopeEnvironment, ScopeName, ScopeStore } from "@gonk/scope";
+import type { ScopeName, ScopeStore } from "@gonk/scope";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-/** Pi's host-owned compatibility policy. Consumers only name their capability;
- * the shared host-storage primitive owns paths, adapters, pooling, and leases. */
-export type PiStorageConsumer =
-  | "memory" | "persona" | "knowing" | "introspect" | "probe"
-  | "autotune" | "image" | "jobs" | "persist" | "rlm" | "comms"
-  | "curator" | "handoff" | "reflector" | "subagent" | "work-items" | "skill-creator";
-
-const PI_STORAGE_POLICY: HostStoragePolicy<PiStorageConsumer> = {
-  layout: {
-    memory: "memory", persona: "memory", knowing: "memory", introspect: "memory", probe: "memory",
-    autotune: "pi-flat", image: "pi-flat", jobs: "pi-flat", persist: "pi-flat", rlm: "pi-flat",
-    comms: "pi-tiered", curator: "pi-tiered", handoff: "pi-tiered", reflector: "pi-tiered",
-    subagent: "pi-tiered", "work-items": "pi-tiered", "skill-creator": "skills",
-  },
-  allowUnboundMemoryFor: new Set(["skill-creator"]),
-};
+/** Pi's host-owned compatibility policy delegates to Gonk's shared default
+ *  host storage policy so Pi, Codex, Claude, and Antigravity stay aligned. */
+export type PiStorageConsumer = DefaultStorageConsumer;
 
 export type PiStorageSource = HostStorageLease["source"];
 export type PiStorageLease = HostStorageLease;
 export type PiBoundStorageLease = HostBoundStorageLease;
 
-export interface AcquirePiStorageOptions extends Omit<AcquireHostStorageOptions<PiStorageConsumer>, "policy"> {
-  env: ScopeEnvironment;
-}
-export interface AcquireBoundPiStorageOptions extends Omit<AcquireBoundHostStorageOptions<PiStorageConsumer>, "policy"> {
-  scope: ScopeStore;
-}
+export type AcquirePiStorageOptions = AcquireDefaultHostStorageOptions;
+export type AcquireBoundPiStorageOptions = AcquireBoundDefaultHostStorageOptions;
 
 export function acquirePiStorage(options: AcquireBoundPiStorageOptions): PiBoundStorageLease;
 export function acquirePiStorage(options: AcquirePiStorageOptions): PiStorageLease;
 export function acquirePiStorage(options: AcquirePiStorageOptions): PiStorageLease {
-  return acquireHostStorage({ ...options, policy: PI_STORAGE_POLICY });
+  return acquireDefaultHostStorage(options);
 }
 
 /** Autotune keeps its cross-process `wx` claim algorithm, but Pi's host policy
- * decides its compatibility location. */
+ *  decides its compatibility location. */
 export function resolvePiAutotuneClaimsDir(scope: ScopeStore, tier: ScopeName): string {
   const home = scope.home(tier);
   if (!home) throw new Error(`Pi autotune claims have no configured home for tier '${tier}'`);

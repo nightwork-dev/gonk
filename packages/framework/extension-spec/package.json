@@ -19,6 +19,30 @@
     "./node": {
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
+    },
+    "./parse-args": {
+      "types": "./dist/parse-args.d.ts",
+      "import": "./dist/parse-args.js"
+    },
+    "./keyed-by": {
+      "types": "./dist/keyed-by.d.ts",
+      "import": "./dist/keyed-by.js"
+    },
+    "./presets": {
+      "types": "./dist/presets.d.ts",
+      "import": "./dist/presets.js"
+    },
+    "./settings": {
+      "types": "./dist/settings.d.ts",
+      "import": "./dist/settings.js"
+    },
+    "./command": {
+      "types": "./dist/command.d.ts",
+      "import": "./dist/command.js"
+    },
+    "./process-registry": {
+      "types": "./dist/process-registry.d.ts",
+      "import": "./dist/process-registry.js"
     }
   },
   "main": "./dist/index.js",

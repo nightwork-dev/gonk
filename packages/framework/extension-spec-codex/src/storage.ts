@@ -1,33 +1,27 @@
 import {
-  acquireHostStorage,
-  type AcquireBoundHostStorageOptions,
-  type AcquireHostStorageOptions,
+  acquireDefaultHostStorage,
+  type AcquireBoundDefaultHostStorageOptions,
+  type AcquireDefaultHostStorageOptions,
+  type DefaultStorageConsumer,
   type HostBoundStorageLease,
   type HostStorageLease,
-  type HostStoragePolicy,
 } from "@gonk/store/host-storage";
-import type { ScopeEnvironment, ScopeStore } from "@gonk/scope";
 
-/** The Codex host shares Pi's established project-owned authority for portable
- * jobs and comms. This mapping belongs to the host, never to a capability. */
-export type CodexStorageConsumer = "jobs" | "comms";
-
-const CODEX_STORAGE_POLICY: HostStoragePolicy<CodexStorageConsumer> = {
-  layout: { jobs: "pi-flat", comms: "pi-tiered" },
-};
+/** The Codex host shares Gonk's default host-storage compatibility policy so
+ *  Codex sessions share Comms, jobs, memory, and persona state with Pi,
+ *  Claude Code, and Antigravity — independent of `CODEX_HOME` plugin placement. */
+export type CodexStorageConsumer = DefaultStorageConsumer;
 
 export type CodexStorageLease = HostStorageLease;
 export type CodexBoundStorageLease = HostBoundStorageLease;
 
-export interface AcquireCodexStorageOptions extends Omit<AcquireHostStorageOptions<CodexStorageConsumer>, "policy"> {
-  env: ScopeEnvironment;
-}
-export interface AcquireBoundCodexStorageOptions extends Omit<AcquireBoundHostStorageOptions<CodexStorageConsumer>, "policy"> {
-  scope: ScopeStore;
-}
+export type AcquireCodexStorageOptions = AcquireDefaultHostStorageOptions;
+export type AcquireBoundCodexStorageOptions = AcquireBoundDefaultHostStorageOptions;
 
-export function acquireCodexStorage(options: AcquireBoundCodexStorageOptions): CodexBoundStorageLease;
+export function acquireCodexStorage(
+  options: AcquireBoundCodexStorageOptions,
+): CodexBoundStorageLease;
 export function acquireCodexStorage(options: AcquireCodexStorageOptions): CodexStorageLease;
 export function acquireCodexStorage(options: AcquireCodexStorageOptions): CodexStorageLease {
-  return acquireHostStorage({ ...options, policy: CODEX_STORAGE_POLICY });
+  return acquireDefaultHostStorage(options);
 }

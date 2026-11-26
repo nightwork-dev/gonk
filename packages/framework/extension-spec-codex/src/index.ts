@@ -5,11 +5,16 @@ export {
   unmaterializeCodexPlugin,
 } from "./materialize.ts";
 
-export { defaultCodexHookPlacement } from "./placement.ts";
+export {
+  defaultCodexHookPlacement,
+  resolveCodexPluginPlacement,
+} from "./placement.ts";
 export {
   dispatchCodexHook,
   MAX_BOUNDARY_CONTEXT_CHARS,
+  resolveCodexHookSpecPath,
   runCodexHook,
+  runCodexHookCli,
 } from "./run-hook.ts";
 
 export type {
@@ -31,6 +36,10 @@ export type {
   MaterializationManifest,
   MaterializeCodexOptions,
   McpServerEntry,
+  PluginAuthor,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
   SkillPlacementInput,
   SkillPlacementPolicy,
   SkillPlacementResult,
@@ -43,6 +52,7 @@ export type {
   CodexBoundaryHookOutput,
   CodexHookOutput,
   CodexSideEffectHookContext,
+  RunCodexHookCliOptions,
 } from "./run-hook.ts";
 
 export { CODEX_HOST_PROFILE } from "./host-profile.ts";
