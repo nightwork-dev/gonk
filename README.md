@@ -74,7 +74,7 @@ scope.resolve("tts.provider");  // → every tier where it is set, most → leas
 
 ## Package reference
 
-Core currently contains **20 publishable packages**. The maintained package
+Core currently contains **21 publishable packages**. The maintained package
 index is [docs/packages.md](docs/packages.md); it records package ownership and
 whether a surface is a contract, projection, or compatibility bridge. See the
 [Core roadmap](docs/roadmap.md) for planned work.
@@ -102,7 +102,8 @@ its config). `@gonk/core` is a convenience barrel over those packages.
 | `@gonk/tool-registry-cli` | Expose a registry/orchestrator over a CLI. |
 | `@gonk/tool-registry-mcp` | Expose a registry/orchestrator over MCP (stdio + `./http`) with both MCP lifecycles, principal-filtered discovery, and registry authorization. |
 | `@gonk/tool-registry-pi` | Adapt registry tools to `@earendil-works/pi-agent-core` AgentTools. |
-| `@gonk/extension-spec` | Declarative, host-agnostic extension spec — slash commands, settings, presets, and tools as data. |
+| `@gonk/extension-spec` | Declarative, host-agnostic extension & plugin spec — slash commands, settings, presets, tools, portable hooks, placement contracts, and shared Node materializer kit. |
+| `@gonk/extension-spec-antigravity` | Materialize a PluginSpec into an Antigravity plugin tree (plugin.json, mcp_config.json, hooks.json, skills, rules) with bundled ESM hook runtime, conversation identity, and host storage binding. |
 | `@gonk/extension-spec-cli` | Materialize an ExtensionSpec into a CLI extension (subcommands, settings prompts, presets). |
 | `@gonk/extension-spec-pi` | Materialize an ExtensionSpec into a Pi extension (tools, slash command, settings TUI). |
 | `@gonk/extension-spec-claude` | Materialize an ExtensionSpec into a Claude Code plugin tree (plugin.json, commands, hooks). |

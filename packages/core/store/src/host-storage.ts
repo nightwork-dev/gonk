@@ -28,6 +28,41 @@ export interface HostStoragePolicy<Consumer extends string> {
   readonly allowUnboundMemoryFor?: ReadonlySet<Consumer>;
 }
 
+/** Canonical Gonk capability storage consumers shared across hosts (Pi, Codex,
+ *  Claude, Antigravity). Hosts that follow the established compatibility layout
+ *  can reuse `DEFAULT_HOST_STORAGE_POLICY` directly instead of duplicating it. */
+export type DefaultStorageConsumer =
+  | "memory" | "persona" | "knowing" | "introspect" | "probe"
+  | "autotune" | "image" | "jobs" | "persist" | "rlm" | "comms"
+  | "curator" | "handoff" | "reflector" | "subagent" | "work-items" | "skill-creator";
+
+export const DEFAULT_HOST_STORAGE_POLICY: HostStoragePolicy<DefaultStorageConsumer> = {
+  layout: {
+    memory: "memory", persona: "memory", knowing: "memory", introspect: "memory", probe: "memory",
+    autotune: "pi-flat", image: "pi-flat", jobs: "pi-flat", persist: "pi-flat", rlm: "pi-flat",
+    comms: "pi-tiered", curator: "pi-tiered", handoff: "pi-tiered", reflector: "pi-tiered",
+    subagent: "pi-tiered", "work-items": "pi-tiered", "skill-creator": "skills",
+  },
+  allowUnboundMemoryFor: new Set<DefaultStorageConsumer>(["skill-creator"]),
+};
+
+export interface AcquireDefaultHostStorageOptions
+  extends Omit<AcquireHostStorageOptions<DefaultStorageConsumer>, "policy"> {
+  env: ScopeEnvironment;
+}
+
+export interface AcquireBoundDefaultHostStorageOptions
+  extends Omit<AcquireBoundHostStorageOptions<DefaultStorageConsumer>, "policy"> {
+  scope: ScopeStore;
+}
+
+/** Acquire a host-owned storage lease using Gonk's shared default layout policy. */
+export function acquireDefaultHostStorage(options: AcquireBoundDefaultHostStorageOptions): HostBoundStorageLease;
+export function acquireDefaultHostStorage(options: AcquireDefaultHostStorageOptions): HostStorageLease;
+export function acquireDefaultHostStorage(options: AcquireDefaultHostStorageOptions): HostStorageLease {
+  return acquireHostStorage({ ...options, policy: DEFAULT_HOST_STORAGE_POLICY });
+}
+
 export interface AcquireHostStorageOptions<Consumer extends string> {
   consumer: Consumer;
   policy: HostStoragePolicy<Consumer>;

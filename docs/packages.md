@@ -1,7 +1,7 @@
 # Gonk Core package index
 
 This index is a living map of the Core publishable surface. Core currently has
-20 publishable packages. Package presence is not publication, installation, or
+21 publishable packages. Package presence is not publication, installation, or
 runtime proof; release evidence is tracked separately.
 
 | Package | Path | Role |
@@ -21,7 +21,8 @@ runtime proof; release evidence is tracked separately.
 | `@gonk/tool-registry-mcp` | `packages/adapters/tool-registry-mcp` | MCP/HTTP projection |
 | `@gonk/tool-registry-pi` | `packages/adapters/tool-registry-pi` | Pi projection |
 | `@gonk/utils` | `packages/core/utils` | code-split filesystem safety helpers |
-| `@gonk/extension-spec` | `packages/framework/extension-spec` | host-neutral extension declaration |
+| `@gonk/extension-spec` | `packages/framework/extension-spec` | host-neutral extension & plugin declaration + shared Node materializer kit |
+| `@gonk/extension-spec-antigravity` | `packages/framework/extension-spec-antigravity` | Antigravity materializer, ESM hook runtime, placement, identity, and host storage binding |
 | `@gonk/extension-spec-cli` | `packages/framework/extension-spec-cli` | CLI materializer |
 | `@gonk/extension-spec-claude` | `packages/framework/extension-spec-claude` | Claude Code materializer |
 | `@gonk/extension-spec-codex` | `packages/framework/extension-spec-codex` | Codex materializer and host storage binding |
