@@ -3,12 +3,115 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { assertValidPluginId, pluginPath } from "@gonk/extension-spec/node";
 import type {
+  HostHookEventDescriptor,
+  MaterializationDiagnostic,
   PluginPlacementResolver,
+  PortableHookBinding,
+  PortableHookEvent,
   ProviderPlacementInput,
   ResolvedPluginPlacement,
 } from "@gonk/extension-spec/plugin";
 
-import type { CodexHookPlacementPolicy } from "./types.ts";
+import type { CodexHookEvent, CodexHookPlacementPolicy } from "./types.ts";
+
+/** Native Codex hook descriptors declaring cadence and allowed authorities.
+ *  Codex's adapter is observe-only (`enforcing` is never supported). */
+export const CODEX_HOOK_DESCRIPTORS: Readonly<
+  Partial<Record<CodexHookEvent, HostHookEventDescriptor<CodexHookEvent>>>
+> = {
+  SessionStart: {
+    event: "SessionStart",
+    cadence: "session-boundary",
+    persistsInjection: false,
+    supportedAuthorities: ["boundary-context", "side-effect"],
+    usesMatcher: true,
+  },
+  UserPromptSubmit: {
+    event: "UserPromptSubmit",
+    cadence: "per-user-turn",
+    persistsInjection: false,
+    supportedAuthorities: ["action-context", "side-effect"],
+    usesMatcher: false,
+  },
+  PreToolUse: {
+    event: "PreToolUse",
+    cadence: "per-tool-call",
+    persistsInjection: false,
+    supportedAuthorities: ["action-context", "side-effect"],
+    usesMatcher: true,
+  },
+  PostToolUse: {
+    event: "PostToolUse",
+    cadence: "per-tool-call",
+    persistsInjection: false,
+    supportedAuthorities: ["action-context", "side-effect"],
+    usesMatcher: true,
+  },
+  Stop: {
+    event: "Stop",
+    cadence: "turn-end",
+    persistsInjection: false,
+    supportedAuthorities: ["side-effect"],
+    usesMatcher: false,
+  },
+  SessionEnd: {
+    event: "SessionEnd",
+    cadence: "session-end",
+    persistsInjection: false,
+    supportedAuthorities: ["side-effect"],
+    usesMatcher: false,
+  },
+};
+
+const PORTABLE_TO_CODEX_EVENT: Readonly<Partial<Record<PortableHookEvent, CodexHookEvent>>> = {
+  session_start: "SessionStart",
+  user_prompt_submit: "UserPromptSubmit",
+  before_tool: "PreToolUse",
+  after_tool: "PostToolUse",
+  turn_complete: "Stop",
+  session_end: "SessionEnd",
+};
+
+export interface CodexHookBindingResolution {
+  readonly binding: PortableHookBinding;
+  readonly hostEvent?: CodexHookEvent;
+  readonly diagnostics: readonly MaterializationDiagnostic[];
+}
+
+/** Resolve a declarative `PortableHookBinding` onto Codex's native hook table,
+ *  emitting explicit diagnostics whenever an event or authority (such as
+ *  `enforcing`) cannot be honored by Codex. */
+export function resolveCodexHookBinding(
+  binding: PortableHookBinding,
+): CodexHookBindingResolution {
+  const diagnostics: MaterializationDiagnostic[] = [];
+  const hostEvent = PORTABLE_TO_CODEX_EVENT[binding.event];
+  if (!hostEvent) {
+    diagnostics.push({
+      severity: binding.authority === "enforcing" ? "error" : "warning",
+      code: "UNSUPPORTED_HOOK_EVENT",
+      message: `Codex does not support portable hook event '${binding.event}'.`,
+      event: binding.event,
+      authority: binding.authority,
+    });
+    return { binding, diagnostics };
+  }
+
+  const descriptor = CODEX_HOOK_DESCRIPTORS[hostEvent];
+  if (!descriptor || !descriptor.supportedAuthorities.includes(binding.authority)) {
+    const allowed = descriptor?.supportedAuthorities.join(", ") ?? "none";
+    diagnostics.push({
+      severity: binding.authority === "enforcing" ? "error" : "warning",
+      code: "UNSUPPORTED_HOOK_AUTHORITY",
+      message: `Codex event '${hostEvent}' (${binding.event}) does not support authority '${binding.authority}'; allowed: ${allowed}.`,
+      event: binding.event,
+      authority: binding.authority,
+    });
+    return { binding, diagnostics };
+  }
+
+  return { binding, hostEvent, diagnostics };
+}
 
 /** Resolve where Codex discovers and enables a plugin.
  *

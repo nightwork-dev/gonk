@@ -281,6 +281,47 @@ describe("runClaudeHook", () => {
       decision: "block",
       reason: "Check remaining tasks",
     });
+
+    // Invalid per-event authority (`boundary-context` on `PreToolUse`) is rejected -> {}
+    const boundaryOnTool = {
+      id: "bad-auth",
+      handlers: {
+        before_tool(ctx: import("@gonk/extension-spec/plugin").PortableHookContext) {
+          ctx.injectContext?.("must-not-inject-on-tool");
+        },
+      },
+    };
+    await expect(
+      runClaudeHook(boundaryOnTool, {
+        specEvent: "before_tool",
+        authority: "boundary-context",
+        payload: { hook_event_name: "PreToolUse", tool_name: "Bash" },
+      }),
+    ).resolves.toEqual({});
+
+    // Oversized context MUST NOT discard an enforcing deny/block decision
+    const denyWithHugeContext = {
+      id: "guard",
+      handlers: {
+        before_tool(ctx: import("@gonk/extension-spec/plugin").PortableHookContext) {
+          ctx.injectContext?.("x".repeat(MAX_CLAUDE_HOOK_CONTEXT_CHARS + 50));
+          return { decision: "deny" as const, reason: "Denied despite huge note" };
+        },
+      },
+    };
+    await expect(
+      runClaudeHook(denyWithHugeContext, {
+        specEvent: "before_tool",
+        authority: "enforcing",
+        payload: { hook_event_name: "PreToolUse", tool_name: "Bash" },
+      }),
+    ).resolves.toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "Denied despite huge note",
+      },
+    });
   });
 
   it("suppresses handler stdout and enforces the context size cap", async () => {

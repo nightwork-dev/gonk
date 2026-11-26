@@ -9,9 +9,12 @@ export {
   extractAntigravityConversationId,
   extractAntigravityMcpMeta,
   isAntigravityChildConversation,
+  readAntigravityConversationWorkspace,
+  recordAntigravityConversationWorkspace,
   resolveAntigravityConversationIdentity,
   resolveAntigravityWorkspace,
   type AntigravityMcpMeta,
+  type AntigravityWorkspaceBindingOptions,
 } from "./identity.ts";
 
 export {

@@ -1,12 +1,19 @@
 import type { ExtensionSpec, SlashCommandSpec, SubcommandSpec } from "@gonk/extension-spec";
 import type {
+  MaterializationDiagnostic,
   MaterializationManifest,
   PluginHookRuntime,
   PluginSkillSource,
   PluginSpec,
 } from "@gonk/extension-spec/plugin";
 
-export type { MaterializationManifest, PluginHookRuntime, PluginSkillSource, PluginSpec };
+export type {
+  MaterializationDiagnostic,
+  MaterializationManifest,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
+};
 
 // =============================================================================
 // Materialization options + manifest
@@ -65,6 +72,14 @@ export interface MaterializeClaudeOptions {
   /** Optional map of named MCP server entries (stdio and/or Streamable HTTP).
    *  Merged into `.mcp.json` alongside `mcpServerEntry` if both are supplied. */
   mcpServers?: Readonly<Record<string, McpServerEntry>>;
+
+  /** When `true`, throw on any materialization diagnostic. Dropped `enforcing`
+   *  bindings always throw unless `strict: false` is passed with `onDiagnostic`. */
+  strict?: boolean;
+
+  /** Optional diagnostic sink invoked whenever a portable hook binding cannot
+   *  be mapped onto Claude Code's native hook table. */
+  onDiagnostic?: (diagnostic: MaterializationDiagnostic) => void;
 }
 
 /** Stdio MCP server entry for Claude `.mcp.json`. */

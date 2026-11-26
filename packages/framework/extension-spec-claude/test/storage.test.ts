@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -21,9 +21,9 @@ afterEach(() => {
 });
 
 describe("acquireClaudeStorage", () => {
-  it("shares the same comms state store as acquireDefaultHostStorage", () => {
+  it("shares the same comms state store as acquireDefaultHostStorage inside isolated homeRoot", () => {
     const home = makeTempDir("claude-home-");
-    const env = { cwd: home, globalHome: home, sessionId: "claude:sess-1" };
+    const env = { cwd: home, homeRoot: home, sessionId: "claude:sess-1" };
     const scope = new FsScopeStore(env);
 
     const claudeLease = acquireClaudeStorage({
@@ -44,6 +44,7 @@ describe("acquireClaudeStorage", () => {
       expect(peerLease.state.kv("global", "comms.test").get("ping")).toEqual({
         from: "claude",
       });
+      expect(existsSync(join(home, ".agents", "gonk", "global", "state.db"))).toBe(true);
     } finally {
       claudeLease.close();
       peerLease.close();

@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 import { canonicalPath, resolveStableSessionId } from "@gonk/scope";
 
 import type { AntigravityConversationIdentity, AntigravityHookInput } from "./types.ts";
@@ -69,6 +74,95 @@ export function resolveAntigravityWorkspace(opts: {
     return resolved;
   }
   return undefined;
+}
+
+// =============================================================================
+// Shared hook <-> MCP conversation-to-workspace binding store
+// =============================================================================
+
+export interface AntigravityWorkspaceBindingOptions {
+  readonly bindingDir?: string;
+  readonly homeRoot?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+function resolveWorkspaceBindingDir(opts: AntigravityWorkspaceBindingOptions): string {
+  if (opts.bindingDir) return opts.bindingDir;
+  if (opts.homeRoot) {
+    return join(opts.homeRoot, ".agents", "gonk", "antigravity-workspaces");
+  }
+  const env = opts.env;
+  if (env?.PLUGIN_DATA?.trim()) {
+    return join(env.PLUGIN_DATA.trim(), "workspace-bindings");
+  }
+  const home = env?.HOME?.trim() || homedir();
+  return join(home, ".agents", "gonk", "antigravity-workspaces");
+}
+
+function workspaceBindingFile(dir: string, conversationId: string): string {
+  const digest = createHash("sha256").update(conversationId).digest("hex").slice(0, 32);
+  return join(dir, `${digest}.json`);
+}
+
+/** Persist the workspace root observed by a hook for `conversationId` so
+ *  subsequent MCP tool calls (which receive `conversation_id` in `_meta`
+ *  without `workspacePaths`) resolve the same project workspace. */
+export function recordAntigravityConversationWorkspace(
+  opts: AntigravityWorkspaceBindingOptions & {
+    readonly conversationId: string;
+    readonly workspaceRoot: string;
+  },
+): void {
+  const canonical = safeCanonical(opts.workspaceRoot);
+  if (!canonical) return;
+  const dir = resolveWorkspaceBindingDir(opts);
+  const filePath = workspaceBindingFile(dir, opts.conversationId);
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      filePath,
+      JSON.stringify({
+        conversationId: opts.conversationId,
+        workspaceRoot: canonical,
+        updatedAt: Date.now(),
+      }),
+      "utf8",
+    );
+  } catch {
+    // Best-effort: never break hook execution if binding store is unwritable.
+  }
+}
+
+/** Read a previously recorded workspace root for `conversationId`, if any. */
+export function readAntigravityConversationWorkspace(
+  opts: AntigravityWorkspaceBindingOptions & {
+    readonly conversationId: string;
+    readonly maxAgeMs?: number;
+  },
+): string | undefined {
+  const dir = resolveWorkspaceBindingDir(opts);
+  const filePath = workspaceBindingFile(dir, opts.conversationId);
+  const maxAgeMs = opts.maxAgeMs ?? 7 * 24 * 60 * 60 * 1000;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
+      conversationId?: unknown;
+      workspaceRoot?: unknown;
+      updatedAt?: unknown;
+    };
+    if (
+      parsed.conversationId !== opts.conversationId ||
+      typeof parsed.workspaceRoot !== "string" ||
+      !parsed.workspaceRoot.trim()
+    ) {
+      return undefined;
+    }
+    if (typeof parsed.updatedAt === "number" && Date.now() - parsed.updatedAt > maxAgeMs) {
+      return undefined;
+    }
+    return safeCanonical(parsed.workspaceRoot);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Extract a native Antigravity `conversationId` from hook stdin payload,
@@ -146,7 +240,10 @@ export function antigravityScopeSessionId(conversationId: string): string {
 /** Resolve the unified Antigravity conversation & workspace identity shared
  *  between hooks and MCP servers.
  *
- *  - When `conversationId` is present → `identityKind: "session"`.
+ *  - When `conversationId` is present → `identityKind: "session"`. If
+ *    `workspaceRoot` is absent from the current call (typical for MCP `_meta`
+ *    requests), looks up the workspace previously recorded by hooks for the
+ *    same `conversationId`.
  *  - When `conversationId` is absent but `workspaceRoot` is known → explicit
  *    `identityKind: "workspace"` fallback (never registers targeted wake).
  *  - When neither is known → `undefined` (callers skip presence rather than
@@ -157,20 +254,32 @@ export function resolveAntigravityConversationIdentity(opts: {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly workspaceRoot?: string;
   readonly pluginRoot?: string;
+  readonly bindingDir?: string;
+  readonly homeRoot?: string;
 }): AntigravityConversationIdentity | undefined {
   const payload = opts.payload as Record<string, unknown> | undefined;
-  const workspaceRoot =
+  const conversationId = extractAntigravityConversationId({
+    ...(payload ? { payload } : {}),
+    ...(opts.meta ? { meta: opts.meta } : {}),
+    ...(opts.env ? { env: opts.env } : {}),
+  });
+  let workspaceRoot =
     (opts.workspaceRoot ? safeCanonical(opts.workspaceRoot) : undefined) ??
     resolveAntigravityWorkspace({
       cwd: payload?.cwd,
       workspacePaths: payload?.workspacePaths,
       ...(opts.pluginRoot ? { pluginRoot: opts.pluginRoot } : {}),
     });
-  const conversationId = extractAntigravityConversationId({
-    ...(payload ? { payload } : {}),
-    ...(opts.meta ? { meta: opts.meta } : {}),
-    ...(opts.env ? { env: opts.env } : {}),
-  });
+
+  if (!workspaceRoot && conversationId) {
+    workspaceRoot = readAntigravityConversationWorkspace({
+      conversationId,
+      ...(opts.bindingDir ? { bindingDir: opts.bindingDir } : {}),
+      ...(opts.homeRoot ? { homeRoot: opts.homeRoot } : {}),
+      ...(opts.env ? { env: opts.env } : {}),
+    });
+  }
+
   const isChild = isAntigravityChildConversation(payload, opts.env, opts.meta);
 
   if (conversationId) {

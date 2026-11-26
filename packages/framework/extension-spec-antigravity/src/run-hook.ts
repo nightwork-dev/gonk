@@ -18,7 +18,11 @@ import type {
 } from "@gonk/extension-spec/plugin";
 
 import { ANTIGRAVITY_HOOK_DESCRIPTORS } from "./host-profile.ts";
-import { resolveAntigravityConversationIdentity, resolveAntigravityWorkspace } from "./identity.ts";
+import {
+  recordAntigravityConversationWorkspace,
+  resolveAntigravityConversationIdentity,
+  resolveAntigravityWorkspace,
+} from "./identity.ts";
 import type {
   AntigravityHookContext,
   AntigravityHookEvent,
@@ -27,17 +31,20 @@ import type {
 } from "./types.ts";
 
 // =============================================================================
-// Adapter-owned Stop continuation loop guard
+// Adapter-owned continuation loop guard (shared by Stop and PostInvocation)
 // =============================================================================
 
 export interface StopContinuationGuard {
-  /** Return true if a continuation is allowed for `turnKey` and record it. */
-  tryAcquire(turnKey: string): boolean;
+  /** Return true if a continuation is allowed for `turnKey` and record it.
+   *  When `sequenceNum` resets (is `<= lastSequenceNum` for the same key), a
+   *  new user turn has started and the per-turn counter resets automatically. */
+  tryAcquire(turnKey: string, opts?: { readonly sequenceNum?: number }): boolean;
 }
 
 /** File-backed per-turn continuation guard stored under `guardDir` (defaults to
  *  `PLUGIN_DATA` or `os.tmpdir()/gonk-antigravity-stop-guard`). Protects
- *  against infinite `Stop` loops even on runtimes that omit `continuationActive`. */
+ *  against infinite `Stop` and `PostInvocation` `force_continue` loops even on
+ *  runtimes that omit `continuationActive`. */
 export function createFileStopContinuationGuard(opts: {
   readonly guardDir?: string;
   readonly maxContinuationsPerTurn?: number;
@@ -50,14 +57,17 @@ export function createFileStopContinuationGuard(opts: {
   const now = opts.now ?? (() => Date.now());
 
   return {
-    tryAcquire(turnKey: string): boolean {
+    tryAcquire(turnKey: string, acquireOpts?: { readonly sequenceNum?: number }): boolean {
       const digest = createHash("sha256").update(turnKey).digest("hex").slice(0, 32);
       const filePath = join(dir, `${digest}.json`);
       const ts = now();
+      const seq = acquireOpts?.sequenceNum;
       let count = 0;
+      let lastSequenceNum: number | undefined;
       try {
         const parsed = JSON.parse(readFileSync(filePath, "utf8")) as {
           count?: unknown;
+          lastSequenceNum?: unknown;
           updatedAt?: unknown;
         };
         if (
@@ -66,14 +76,31 @@ export function createFileStopContinuationGuard(opts: {
           ts - parsed.updatedAt < ttlMs
         ) {
           count = parsed.count;
+          if (typeof parsed.lastSequenceNum === "number") {
+            lastSequenceNum = parsed.lastSequenceNum;
+          }
         }
       } catch {
         // Fresh turn key.
       }
+      // If the runtime's per-turn sequence counter (executionNum / invocationNum)
+      // reset back to <= the previously observed value, a new user turn started
+      // even if lastUserInput is identical to an earlier turn.
+      if (seq !== undefined && lastSequenceNum !== undefined && seq <= lastSequenceNum) {
+        count = 0;
+      }
       if (count >= maxContinuations) return false;
       try {
         mkdirSync(dir, { recursive: true });
-        writeFileSync(filePath, JSON.stringify({ count: count + 1, updatedAt: ts }), "utf8");
+        writeFileSync(
+          filePath,
+          JSON.stringify({
+            count: count + 1,
+            ...(seq !== undefined ? { lastSequenceNum: seq } : {}),
+            updatedAt: ts,
+          }),
+          "utf8",
+        );
       } catch {
         // If we cannot persist the guard state, fail closed so we never loop.
         return false;
@@ -95,6 +122,7 @@ export interface RunAntigravityHookOptions {
   readonly payload?: AntigravityHookInput | Record<string, unknown>;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly pluginRoot?: string;
+  readonly workspaceBindingDir?: string;
   readonly maxContextChars?: number;
   readonly stopGuard?: StopContinuationGuard;
 }
@@ -108,7 +136,7 @@ const VALID_AUTHORITIES = new Set<HookAuthority>([
 
 /** Invoke a plugin's portable hook handler under Antigravity's camelCase
  *  protocol with strict authority clamping, stdout suppression, workspace/
- *  conversation identity resolution, context capping, and `Stop` loop guards. */
+ *  conversation identity resolution, context capping, and continuation guards. */
 export async function runAntigravityHook(
   runtime: PluginHookRuntime,
   opts: RunAntigravityHookOptions,
@@ -155,7 +183,19 @@ export async function runAntigravityHook(
     env,
     ...(resolvedWorkspace ? { workspaceRoot: resolvedWorkspace } : {}),
     ...(pluginRoot ? { pluginRoot } : {}),
+    ...(opts.workspaceBindingDir ? { bindingDir: opts.workspaceBindingDir } : {}),
   });
+
+  // Persist conversation -> workspace binding so MCP calls for the same
+  // conversationId (which omit workspacePaths) resolve the same project root.
+  if (identity?.identityKind === "session" && resolvedWorkspace) {
+    recordAntigravityConversationWorkspace({
+      conversationId: identity.conversationId,
+      workspaceRoot: resolvedWorkspace,
+      env,
+      ...(opts.workspaceBindingDir ? { bindingDir: opts.workspaceBindingDir } : {}),
+    });
+  }
 
   const canInjectContext =
     (opts.antigravityEvent === "SessionStart" && opts.authority === "boundary-context") ||
@@ -170,7 +210,7 @@ export async function runAntigravityHook(
     event: opts.specEvent,
     hostEvent: opts.antigravityEvent,
     authority: opts.authority,
-    cwd: resolvedWorkspace ?? "",
+    cwd: resolvedWorkspace ?? identity?.workspaceRoot ?? "",
     ...(identity ? { sessionId: identity.conversationId, identity } : {}),
     ...(toolCall ? { toolCall } : {}),
     workspacePaths,
@@ -220,7 +260,8 @@ export interface RunAntigravityHookCliOptions {
 /** Single bundled ESM CLI runner invoked directly by Antigravity `hooks.json`:
  *    `node './dist/hook-runner.mjs' '<specId>' '<specEvent>' '<authority>' '<antigravityEvent>'`
  *
- *  Fails soft to `{}` on errors with diagnostics written to stderr so a broken
+ *  Suppresses stdout across both factory evaluation and handler execution, and
+ *  fails soft to `{}` on errors with diagnostics written to stderr so a broken
  *  hook never wedges an Antigravity session. */
 export async function runAntigravityHookCli(
   runtimeOrFactory: PluginHookRuntime | (() => PluginHookRuntime | Promise<PluginHookRuntime>),
@@ -239,17 +280,19 @@ export async function runAntigravityHookCli(
 
   const payload = await readStdinJson();
   try {
-    const runtime =
-      typeof runtimeOrFactory === "function" ? await runtimeOrFactory() : runtimeOrFactory;
-    const output = await runAntigravityHook(runtime, {
-      specId,
-      specEvent,
-      authority,
-      antigravityEvent,
-      payload,
-      ...(opts.env ? { env: opts.env } : {}),
-      ...(opts.maxContextChars !== undefined ? { maxContextChars: opts.maxContextChars } : {}),
-      ...(opts.stopGuard ? { stopGuard: opts.stopGuard } : {}),
+    const output = await withSuppressedHandlerStdout(async () => {
+      const runtime =
+        typeof runtimeOrFactory === "function" ? await runtimeOrFactory() : runtimeOrFactory;
+      return runAntigravityHook(runtime, {
+        specId,
+        specEvent,
+        authority,
+        antigravityEvent,
+        payload,
+        ...(opts.env ? { env: opts.env } : {}),
+        ...(opts.maxContextChars !== undefined ? { maxContextChars: opts.maxContextChars } : {}),
+        ...(opts.stopGuard ? { stopGuard: opts.stopGuard } : {}),
+      });
     });
     process.stdout.write(JSON.stringify(output));
   } catch (error) {
@@ -289,7 +332,42 @@ function translateHookOutput(args: {
   }
 
   if (event === "PreInvocation" || event === "PostInvocation") {
-    const context = joinAndCapContext(capturedContext, maxContextChars);
+    let terminationBehavior: "" | "terminate" | "force_continue" | undefined;
+    let errorUserMessage: string | undefined;
+
+    if (authority === "enforcing" && result) {
+      if (result.decision === "terminate") {
+        terminationBehavior = "terminate";
+        if (result.userMessage) errorUserMessage = result.userMessage;
+      } else if (result.decision === "continue" && event === "PostInvocation") {
+        if (
+          payload.continuationActive !== true &&
+          acquireContinuationSlot({
+            event: "PostInvocation",
+            payload,
+            env: args.env,
+            ...(args.stopGuard ? { stopGuard: args.stopGuard } : {}),
+          })
+        ) {
+          terminationBehavior = "force_continue";
+        }
+      }
+    }
+
+    let context: string | undefined;
+    try {
+      context = joinAndCapContext(capturedContext, maxContextChars);
+    } catch (err) {
+      // Never let an oversized context note discard an enforcing termination decision.
+      if (terminationBehavior) {
+        process.stderr.write(
+          `[gonk-antigravity-hook] ${err instanceof Error ? err.message : String(err)}; preserving '${terminationBehavior}' decision\n`,
+        );
+      } else {
+        throw err;
+      }
+    }
+
     const injectSteps: Array<
       | { systemMessage: { systemMessage: string } }
       | { errorMessage: { userMessage: string } }
@@ -297,17 +375,8 @@ function translateHookOutput(args: {
     if (context) {
       injectSteps.push({ systemMessage: { systemMessage: context } });
     }
-
-    let terminationBehavior: "" | "terminate" | "force_continue" | undefined;
-    if (authority === "enforcing" && result) {
-      if (result.decision === "terminate") {
-        terminationBehavior = "terminate";
-        if (result.userMessage) {
-          injectSteps.push({ errorMessage: { userMessage: result.userMessage } });
-        }
-      } else if (result.decision === "continue" && event === "PostInvocation") {
-        terminationBehavior = "force_continue";
-      }
+    if (errorUserMessage) {
+      injectSteps.push({ errorMessage: { userMessage: errorUserMessage } });
     }
 
     if (injectSteps.length === 0 && !terminationBehavior) return {};
@@ -345,20 +414,17 @@ function translateHookOutput(args: {
     if (authority !== "enforcing" || !result || result.decision !== "continue") {
       return {};
     }
-    // Native continuationActive guard when exposed by the runtime.
     if (payload.continuationActive === true) {
       return {};
     }
-    // Adapter-owned per-turn loop guard for runtimes that omit continuationActive.
-    const guard =
-      args.stopGuard ??
-      createFileStopContinuationGuard({
-        ...(args.env.PLUGIN_DATA
-          ? { guardDir: join(args.env.PLUGIN_DATA, "stop-guard") }
-          : {}),
-      });
-    const turnKey = buildStopTurnKey(payload);
-    if (!guard.tryAcquire(turnKey)) {
+    if (
+      !acquireContinuationSlot({
+        event: "Stop",
+        payload,
+        env: args.env,
+        ...(args.stopGuard ? { stopGuard: args.stopGuard } : {}),
+      })
+    ) {
       return {};
     }
     return {
@@ -370,12 +436,38 @@ function translateHookOutput(args: {
   return {};
 }
 
-function buildStopTurnKey(payload: AntigravityHookInput): string {
+function acquireContinuationSlot(args: {
+  readonly event: "Stop" | "PostInvocation";
+  readonly payload: AntigravityHookInput;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly stopGuard?: StopContinuationGuard;
+}): boolean {
+  const guard =
+    args.stopGuard ??
+    createFileStopContinuationGuard({
+      ...(args.env.PLUGIN_DATA ? { guardDir: join(args.env.PLUGIN_DATA, "stop-guard") } : {}),
+    });
+  const turnKey = buildContinuationTurnKey(args.event, args.payload);
+  const sequenceNum =
+    args.event === "Stop"
+      ? typeof args.payload.executionNum === "number"
+        ? args.payload.executionNum
+        : undefined
+      : typeof args.payload.invocationNum === "number"
+        ? args.payload.invocationNum
+        : undefined;
+  return guard.tryAcquire(turnKey, sequenceNum !== undefined ? { sequenceNum } : undefined);
+}
+
+function buildContinuationTurnKey(
+  event: "Stop" | "PostInvocation",
+  payload: AntigravityHookInput,
+): string {
   const conv = typeof payload.conversationId === "string" ? payload.conversationId : "unknown";
   const lastInput = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
   const initialSteps =
     typeof payload.initialNumSteps === "number" ? String(payload.initialNumSteps) : "";
-  return `${conv}\0${initialSteps}\0${lastInput}`;
+  return `${event}\0${conv}\0${initialSteps}\0${lastInput}`;
 }
 
 function parseToolCall(raw: AntigravityHookInput["toolCall"]): PortableToolCall | undefined {

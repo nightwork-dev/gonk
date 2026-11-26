@@ -6,8 +6,11 @@ export {
 } from "./materialize.ts";
 
 export {
+  CODEX_HOOK_DESCRIPTORS,
   defaultCodexHookPlacement,
+  resolveCodexHookBinding,
   resolveCodexPluginPlacement,
+  type CodexHookBindingResolution,
 } from "./placement.ts";
 export {
   dispatchCodexHook,
@@ -33,6 +36,7 @@ export type {
   CodexHooksFile,
   CodexSideEffectHookPlacement,
   CodexSkill,
+  MaterializationDiagnostic,
   MaterializationManifest,
   MaterializeCodexOptions,
   McpServerEntry,

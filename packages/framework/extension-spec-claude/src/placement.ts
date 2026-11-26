@@ -3,11 +3,15 @@ import { join, resolve } from "node:path";
 
 import { assertValidPluginId, pluginPath, shellQuote } from "@gonk/extension-spec/node";
 import type {
+  MaterializationDiagnostic,
   PluginPlacementResolver,
+  PortableHookBinding,
+  PortableHookEvent,
   ProviderPlacementInput,
   ResolvedPluginPlacement,
 } from "@gonk/extension-spec/plugin";
 
+import { CLAUDE_HOOK_DESCRIPTORS } from "./host-profile.ts";
 import type {
   ClaudeHookCommand,
   ClaudeHookEvent,
@@ -26,7 +30,10 @@ import type {
 /** Resolve where Claude Code discovers and enables a plugin.
  *
  *  - `scope: "project"` → `<workspaceRoot>/.claude/plugins/<pluginId>`
- *    (with settings at `<workspaceRoot>/.claude/settings.json`).
+ *    (with settings at `<workspaceRoot>/.claude/settings.json` and explicit
+ *    `loadArgs: ["--plugin-dir", pluginDir]`, since Claude Code loads local
+ *    unregistered plugin directories via `--plugin-dir` or marketplace
+ *    registration rather than auto-scanning `.claude/plugins/`).
  *  - `scope: "user"` → `<claudeConfigDir>/plugins/cache/<pluginId>`
  *    (with settings at `<claudeConfigDir>/settings.json` and registry at
  *    `<claudeConfigDir>/plugins/installed_plugins.json`), where
@@ -47,12 +54,14 @@ export const resolveClaudePluginPlacement: PluginPlacementResolver = (
     }
     const resolvedWorkspace = resolve(workspaceRoot);
     const discoveryRoot = join(resolvedWorkspace, ".claude", "plugins");
+    const pluginDir = pluginPath(discoveryRoot, input.pluginId);
     return {
       host: "claude",
       scope: "project",
       discoveryRoot,
-      pluginDir: pluginPath(discoveryRoot, input.pluginId),
+      pluginDir,
       enablementPath: join(resolvedWorkspace, ".claude", "settings.json"),
+      loadArgs: ["--plugin-dir", pluginDir],
     };
   }
 
@@ -186,4 +195,57 @@ function buildDispatchCommand(input: HookPlacementInput): ClaudeHookCommand {
     command: `${input.dispatchBinary} ${shellQuote(input.specId)} ${shellQuote(input.specEvent)}`,
     timeout: 5,
   };
+}
+
+// =============================================================================
+// Portable hook binding validation for declarative PluginSpec
+// =============================================================================
+
+const PORTABLE_TO_CLAUDE_EVENT: Readonly<Partial<Record<PortableHookEvent, ClaudeHookEvent>>> = {
+  session_start: "SessionStart",
+  session_end: "SessionEnd",
+  user_prompt_submit: "UserPromptSubmit",
+  before_tool: "PreToolUse",
+  after_tool: "PostToolUse",
+  turn_complete: "Stop",
+};
+
+export interface ClaudeHookBindingResolution {
+  readonly binding: PortableHookBinding;
+  readonly hostEvent?: ClaudeHookEvent;
+  readonly diagnostics: readonly MaterializationDiagnostic[];
+}
+
+/** Resolve one portable hook binding onto Claude Code's native hook table,
+ *  validating per-event authority support (`CLAUDE_HOOK_DESCRIPTORS`). */
+export function resolveClaudeHookBinding(
+  binding: PortableHookBinding,
+): ClaudeHookBindingResolution {
+  const diagnostics: MaterializationDiagnostic[] = [];
+  const hostEvent = PORTABLE_TO_CLAUDE_EVENT[binding.event];
+  if (!hostEvent) {
+    diagnostics.push({
+      severity: binding.authority === "enforcing" ? "error" : "warning",
+      code: "UNSUPPORTED_HOOK_EVENT",
+      message: `Claude Code does not support portable hook event '${binding.event}'.`,
+      event: binding.event,
+      authority: binding.authority,
+    });
+    return { binding, diagnostics };
+  }
+
+  const descriptor = CLAUDE_HOOK_DESCRIPTORS[hostEvent];
+  if (!descriptor || !descriptor.supportedAuthorities.includes(binding.authority)) {
+    const allowed = descriptor?.supportedAuthorities.join(", ") ?? "none";
+    diagnostics.push({
+      severity: binding.authority === "enforcing" ? "error" : "warning",
+      code: "UNSUPPORTED_HOOK_AUTHORITY",
+      message: `Claude event '${hostEvent}' (${binding.event}) does not support authority '${binding.authority}'; allowed: ${allowed}.`,
+      event: binding.event,
+      authority: binding.authority,
+    });
+    return { binding, diagnostics };
+  }
+
+  return { binding, hostEvent, diagnostics };
 }

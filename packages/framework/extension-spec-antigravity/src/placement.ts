@@ -25,8 +25,10 @@ import type { AntigravityHookEvent, AntigravityHookPlacementResolution } from ".
  *    (with optional registry file `<workspaceRoot>/.agents/plugins.json`).
  *  - `scope: "user"` → `<geminiHome>/config/plugins/<pluginId>`
  *    (with enablement in `<geminiHome>/config/config.json`), where
- *    `geminiHome` comes from `providerConfigRoot` (e.g. T3 Code's isolated
- *    Antigravity profile dir), then `env.GEMINI_HOME`, then `~/.gemini`.
+ *    `geminiHome` comes from explicit `providerConfigRoot` (for T3 Code's
+ *    isolated ACP profile dirs), else `env.HOME/.gemini` (matching standalone
+ *    `agy`, which reads `$HOME/.gemini` and ignores `GEMINI_HOME`), else
+ *    `~/.gemini`.
  *
  *  This target governs plugin artifact discovery ONLY — never Gonk's shared
  *  state storage (`@gonk/store/host-storage`). */
@@ -54,8 +56,7 @@ export const resolveAntigravityPluginPlacement: PluginPlacementResolver = (
   const env = input.env ?? process.env;
   const geminiHome = resolve(
     input.providerConfigRoot?.trim() ||
-      env.GEMINI_HOME?.trim() ||
-      join(homedir(), ".gemini"),
+      (env.HOME?.trim() ? join(env.HOME.trim(), ".gemini") : join(homedir(), ".gemini")),
   );
   const discoveryRoot = join(geminiHome, "config", "plugins");
   return {

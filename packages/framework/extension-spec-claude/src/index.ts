@@ -8,7 +8,9 @@ export {
 export {
   defaultCommandPlacement,
   defaultHookPlacement,
+  resolveClaudeHookBinding,
   resolveClaudePluginPlacement,
+  type ClaudeHookBindingResolution,
 } from "./placement.ts";
 
 export {
@@ -39,6 +41,7 @@ export type {
   HookPlacementInput,
   HookPlacementPolicy,
   HttpClaudeMcpServerEntry,
+  MaterializationDiagnostic,
   MaterializationManifest,
   MaterializeClaudeOptions,
   McpServerEntry,
@@ -49,4 +52,4 @@ export type {
   StdioClaudeMcpServerEntry,
 } from "./types.ts";
 
-export { CLAUDE_HOST_PROFILE } from "./host-profile.ts";
+export { CLAUDE_HOOK_DESCRIPTORS, CLAUDE_HOST_PROFILE } from "./host-profile.ts";

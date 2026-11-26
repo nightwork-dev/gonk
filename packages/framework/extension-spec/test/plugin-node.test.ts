@@ -95,9 +95,59 @@ describe("@gonk/extension-spec/plugin & /node", () => {
     expect(existsSync(join(outDir, "skills/old-skill/SKILL.md"))).toBe(false);
     expect(existsSync(join(outDir, "dist", "mcp-server.mjs"))).toBe(true);
 
-    const { removed } = unmaterializeWithSidecar({ outDir, ownedDirs: ownership.ownedDirs });
+    const { removed } = unmaterializeWithSidecar({ outDir, ownership });
     expect(removed).toContain("plugin.json");
     expect(existsSync(join(outDir, "dist", "mcp-server.mjs"))).toBe(true);
+  });
+
+  it("stages writes in memory so errors never leave partial updates on disk, and blocks symlink escapes", () => {
+    const outDir = makeTempDir("gonk-staged-");
+    const ownership = {
+      ownedDirs: new Set(["skills"]),
+      ownedRootFiles: new Set(["plugin.json"]),
+    };
+
+    const initial = new PluginWriteBuffer(outDir);
+    initial.writeJson("plugin.json", { name: "v1" });
+    finalizeMaterialization({
+      pluginRoot: outDir,
+      specId: "demo",
+      packageName: "@gonk/demo",
+      buffer: initial,
+      previous: readPreviousWrittenPaths(outDir),
+      ownership,
+    });
+
+    // Attempt a failing update (missing skill dir): disk must remain untouched at v1
+    const failed = new PluginWriteBuffer(outDir);
+    failed.writeJson("plugin.json", { name: "v2" });
+    expect(() =>
+      materializePluginSkills(failed, [{ kind: "directory", dir: join(outDir, "does-not-exist") }]),
+    ).toThrow();
+    expect(JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"))).toEqual({ name: "v1" });
+
+    // Symlinked directory inside pluginRoot must be rejected on write and unmaterialize
+    const outside = makeTempDir("gonk-outside-");
+    const victimFile = join(outside, "victim.txt");
+    writeFileSync(victimFile, "untouched");
+    symlinkSync(outside, join(outDir, "skills"));
+
+    const symlinkBuf = new PluginWriteBuffer(outDir);
+    symlinkBuf.writeText("skills/x/SKILL.md", "pwned");
+    expect(() => symlinkBuf.flush()).toThrow(/symbolic link/);
+    expect(readFileSync(victimFile, "utf8")).toBe("untouched");
+
+    // Tampered sidecar listing an unowned file must not be deleted by unmaterializeWithSidecar
+    const keepFile = join(outDir, "keep-me.txt");
+    writeFileSync(keepFile, "important");
+    const sidecarPath = join(outDir, ".gonk-materialize.json");
+    const sidecar = JSON.parse(readFileSync(sidecarPath, "utf8")) as { written: string[] };
+    sidecar.written.push("keep-me.txt", "skills/victim.txt");
+    writeFileSync(sidecarPath, JSON.stringify(sidecar));
+
+    unmaterializeWithSidecar({ outDir, ownership });
+    expect(existsSync(keepFile)).toBe(true);
+    expect(existsSync(victimFile)).toBe(true);
   });
 
   it("copies canonical skill directories verbatim and rejects symlinks", () => {
@@ -110,6 +160,7 @@ describe("@gonk/extension-spec/plugin & /node", () => {
     const outDir = makeTempDir("gonk-skill-out-");
     const buf = new PluginWriteBuffer(outDir);
     materializePluginSkills(buf, [{ kind: "directory", dir: skillDir }]);
+    buf.flush();
 
     expect(readFileSync(join(outDir, "skills/gonk-comms/SKILL.md"), "utf8")).toContain("# Comms");
     expect(readFileSync(join(outDir, "skills/gonk-comms/references/guide.md"), "utf8")).toBe("Guide\n");

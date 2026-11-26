@@ -7,16 +7,18 @@
  */
 
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { safeJoin } from "@gonk/utils/path";
 
@@ -42,27 +44,75 @@ export function shellQuote(value: string): string {
 }
 
 // =============================================================================
-// Safe filesystem buffer, manifest sidecar, and sweep
+// Filesystem containment (lexical + symlink / realpath verification)
 // =============================================================================
 
+/** Verify `relPath` stays strictly inside `pluginRoot` both lexically
+ *  (`safeJoin`) and on the real filesystem (no intermediate or target symlink
+ *  may redirect writes or deletes outside `pluginRoot`). */
+export function assertContainedRealPath(pluginRoot: string, relPath: string): string {
+  const resolvedRoot = resolve(pluginRoot);
+  const abs = safeJoin(resolvedRoot, relPath);
+
+  if (existsSync(resolvedRoot)) {
+    const rootStat = lstatSync(resolvedRoot);
+    if (rootStat.isSymbolicLink()) {
+      throw new Error(`Plugin root must not be a symbolic link: ${resolvedRoot}`);
+    }
+    const realRoot = realpathSync(resolvedRoot);
+    const relFromRoot = relative(resolvedRoot, abs);
+    if (!relFromRoot) return abs;
+
+    const segments = relFromRoot.split(sep).filter(Boolean);
+    let current = resolvedRoot;
+    for (const seg of segments) {
+      current = join(current, seg);
+      if (!existsSync(current)) {
+        // Remaining segments do not exist yet, so they cannot be symlinks.
+        break;
+      }
+      const stat = lstatSync(current);
+      if (stat.isSymbolicLink()) {
+        throw new Error(`Path traverses a symbolic link inside plugin root: ${current}`);
+      }
+      const realCurrent = realpathSync(current);
+      if (realCurrent !== realRoot && !realCurrent.startsWith(`${realRoot}${sep}`)) {
+        throw new Error(`Resolved path escapes plugin root: ${current}`);
+      }
+    }
+  }
+
+  return abs;
+}
+
+// =============================================================================
+// Staged filesystem buffer, manifest sidecar, and sweep
+// =============================================================================
+
+/** Staged write buffer for plugin materializers.
+ *
+ *  All writes are validated and buffered in memory first so an error midway
+ *  through preparing manifests, hooks, or skills never leaves a partially
+ *  updated plugin tree on disk. Call `flush()` (or `finalizeMaterialization`)
+ *  to verify realpath containment and commit all staged files at once. */
 export class PluginWriteBuffer {
-  private readonly writtenPaths = new Set<string>();
-  constructor(readonly pluginRoot: string) {}
+  private readonly staged = new Map<string, string | Buffer>();
+  readonly pluginRoot: string;
+
+  constructor(pluginRoot: string) {
+    this.pluginRoot = resolve(pluginRoot);
+  }
 
   writeText(relPath: string, content: string): void {
-    const abs = safeJoin(this.pluginRoot, relPath);
+    safeJoin(this.pluginRoot, relPath);
     const normalized = normalizeRel(relPath);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content, "utf8");
-    this.writtenPaths.add(normalized);
+    this.staged.set(normalized, content);
   }
 
   writeBytes(relPath: string, content: Buffer): void {
-    const abs = safeJoin(this.pluginRoot, relPath);
+    safeJoin(this.pluginRoot, relPath);
     const normalized = normalizeRel(relPath);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content);
-    this.writtenPaths.add(normalized);
+    this.staged.set(normalized, Buffer.from(content));
   }
 
   writeJson(relPath: string, value: unknown): void {
@@ -70,7 +120,43 @@ export class PluginWriteBuffer {
   }
 
   relativePaths(): string[] {
-    return [...this.writtenPaths].sort();
+    return [...this.staged.keys()].sort();
+  }
+
+  /** Validate filesystem containment for every staged target, then write all
+   *  buffered entries to disk (with `.gonk-materialize.json` written last). */
+  flush(): void {
+    if (existsSync(this.pluginRoot) && lstatSync(this.pluginRoot).isSymbolicLink()) {
+      throw new Error(`Plugin root must not be a symbolic link: ${this.pluginRoot}`);
+    }
+
+    const keys = this.relativePaths();
+    // Pre-validate every path against existing symlinks before mutating disk.
+    const targets: Array<{ rel: string; abs: string; data: string | Buffer }> = [];
+    for (const rel of keys) {
+      const abs = assertContainedRealPath(this.pluginRoot, rel);
+      targets.push({ rel, abs, data: this.staged.get(rel)! });
+    }
+
+    mkdirSync(this.pluginRoot, { recursive: true });
+
+    // Write regular content files first, sidecar manifest last.
+    const regular = targets.filter((t) => t.rel !== MATERIALIZE_MANIFEST_FILE);
+    const sidecar = targets.filter((t) => t.rel === MATERIALIZE_MANIFEST_FILE);
+
+    for (const entry of [...regular, ...sidecar]) {
+      const parent = dirname(entry.abs);
+      if (parent !== this.pluginRoot) {
+        assertContainedRealPath(this.pluginRoot, relative(this.pluginRoot, parent));
+        mkdirSync(parent, { recursive: true });
+      }
+      assertContainedRealPath(this.pluginRoot, entry.rel);
+      if (typeof entry.data === "string") {
+        writeFileSync(entry.abs, entry.data, "utf8");
+      } else {
+        writeFileSync(entry.abs, entry.data);
+      }
+    }
   }
 }
 
@@ -81,8 +167,8 @@ export function pluginPath(pluginRoot: string, ...parts: string[]): string {
 export function readMaterializationManifest(pluginRoot: string): MaterializationManifest | null {
   const sidecar = safeJoin(resolve(pluginRoot), MATERIALIZE_MANIFEST_FILE);
   try {
-    const stat = statSync(sidecar);
-    if (!stat.isFile()) return null;
+    const stat = lstatSync(sidecar);
+    if (!stat.isFile() || stat.isSymbolicLink()) return null;
     const parsed = JSON.parse(readFileSync(sidecar, "utf8")) as Partial<MaterializationManifest>;
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.written)) return null;
     return parsed as MaterializationManifest;
@@ -114,12 +200,14 @@ export function sweepObsoleteFiles(args: {
     if (!isOwnedPath(rel, args.ownership)) continue;
     let abs: string;
     try {
-      abs = safeJoin(root, rel);
+      abs = assertContainedRealPath(root, rel);
     } catch {
       continue;
     }
     try {
-      rmSync(abs);
+      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink()) {
+        rmSync(abs);
+      }
     } catch {
       // Already absent.
     }
@@ -144,6 +232,7 @@ export function finalizeMaterialization(args: {
     manifestPath: MATERIALIZE_MANIFEST_FILE,
   };
   args.buffer.writeJson(MATERIALIZE_MANIFEST_FILE, manifest);
+  args.buffer.flush();
   sweepObsoleteFiles({
     pluginRoot: args.pluginRoot,
     previous: args.previous,
@@ -155,23 +244,32 @@ export function finalizeMaterialization(args: {
 
 export function unmaterializeWithSidecar(args: {
   readonly outDir: string;
-  readonly ownedDirs: Iterable<string>;
+  readonly ownedDirs?: Iterable<string>;
+  readonly ownedRootFiles?: Iterable<string>;
+  readonly ownership?: SweepOwnership;
 }): { removed: string[] } {
   const pluginRoot = resolve(args.outDir);
+  const ownership: SweepOwnership = args.ownership ?? {
+    ownedDirs: new Set(args.ownedDirs ?? []),
+    ownedRootFiles: new Set(args.ownedRootFiles ?? []),
+  };
   const previous = readPreviousWrittenPaths(pluginRoot);
   const removed: string[] = [];
 
   for (const rel of [...previous].sort()) {
     if (rel === MATERIALIZE_MANIFEST_FILE) continue;
+    if (!isOwnedPath(rel, ownership)) continue;
     let abs: string;
     try {
-      abs = safeJoin(pluginRoot, rel);
+      abs = assertContainedRealPath(pluginRoot, rel);
     } catch {
       continue;
     }
     try {
-      rmSync(abs);
-      removed.push(rel);
+      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink()) {
+        rmSync(abs);
+        removed.push(rel);
+      }
     } catch {
       // Already removed.
     }
@@ -179,16 +277,20 @@ export function unmaterializeWithSidecar(args: {
   }
 
   try {
-    rmSync(safeJoin(pluginRoot, MATERIALIZE_MANIFEST_FILE));
+    const sidecar = assertContainedRealPath(pluginRoot, MATERIALIZE_MANIFEST_FILE);
+    if (existsSync(sidecar) && !lstatSync(sidecar).isSymbolicLink()) {
+      rmSync(sidecar);
+    }
   } catch {
     // Best-effort.
   }
 
-  for (const dir of args.ownedDirs) {
+  for (const dir of ownership.ownedDirs) {
     try {
-      pruneIfEmpty(safeJoin(pluginRoot, dir));
+      const absDir = assertContainedRealPath(pluginRoot, dir);
+      pruneIfEmpty(absDir);
     } catch {
-      // Ignore invalid dir.
+      // Ignore invalid or symlinked dir.
     }
   }
   return { removed };
@@ -365,6 +467,8 @@ function isOwnedPath(rel: string, ownership: SweepOwnership): boolean {
 
 function pruneIfEmpty(dir: string): void {
   try {
+    const stat = lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
     if (readdirSync(dir).length === 0) rmdirSync(dir);
   } catch {
     // Best-effort.
@@ -378,6 +482,8 @@ function pruneEmptyParents(pluginRoot: string, dir: string): void {
     return;
   }
   try {
+    const stat = lstatSync(normalizedDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
     if (readdirSync(normalizedDir).length === 0) {
       rmdirSync(normalizedDir);
       pruneEmptyParents(normalizedRoot, dirname(normalizedDir));

@@ -17,7 +17,6 @@ export {
   toAgentTool,
   appendCostLatencyHints,
   resolveAdvertisedDescription,
-  type LegacyToAgentToolOptions,
   type ToAgentToolOptions,
 } from "./to-agent-tool.ts";
 import { appendCostLatencyHints, resolveAdvertisedDescription } from "./to-agent-tool.ts";

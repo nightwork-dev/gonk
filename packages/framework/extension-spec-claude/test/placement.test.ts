@@ -10,12 +10,14 @@ describe("resolveClaudePluginPlacement", () => {
       scope: "project",
       workspaceRoot: "/tmp/my-repo",
     });
+    const expectedPluginDir = join(resolve("/tmp/my-repo"), ".claude", "plugins", "claude-comms");
     expect(placed).toEqual({
       host: "claude",
       scope: "project",
       discoveryRoot: join(resolve("/tmp/my-repo"), ".claude", "plugins"),
-      pluginDir: join(resolve("/tmp/my-repo"), ".claude", "plugins", "claude-comms"),
+      pluginDir: expectedPluginDir,
       enablementPath: join(resolve("/tmp/my-repo"), ".claude", "settings.json"),
+      loadArgs: ["--plugin-dir", expectedPluginDir],
     });
   });
 

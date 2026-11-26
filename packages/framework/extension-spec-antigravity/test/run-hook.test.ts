@@ -178,6 +178,76 @@ describe("runAntigravityHook", () => {
       stopGuard: guard,
     });
     expect(second).toEqual({});
+
+    // 3. A NEW turn with identical prompt text resets executionNum to 1 -> allowed once, then blocked on 2
+    const nextTurnFirst = await runAntigravityHook(runtime, {
+      specId: "watcher",
+      specEvent: "turn_complete",
+      authority: "enforcing",
+      antigravityEvent: "Stop",
+      payload: {
+        hookEventName: "Stop",
+        conversationId: "conv-2",
+        executionNum: 1,
+        lastUserInput: "same turn",
+      },
+      stopGuard: guard,
+    });
+    expect(nextTurnFirst).toEqual({ decision: "continue", reason: "Check inbox" });
+
+    const nextTurnSecond = await runAntigravityHook(runtime, {
+      specId: "watcher",
+      specEvent: "turn_complete",
+      authority: "enforcing",
+      antigravityEvent: "Stop",
+      payload: {
+        hookEventName: "Stop",
+        conversationId: "conv-2",
+        executionNum: 2,
+        lastUserInput: "same turn",
+      },
+      stopGuard: guard,
+    });
+    expect(nextTurnSecond).toEqual({});
+
+    // 4. PostInvocation force_continue also respects continuationActive and stopGuard
+    const postRuntime: PluginHookRuntime = {
+      id: "watcher",
+      handlers: {
+        after_model_call() {
+          return { decision: "continue" };
+        },
+      },
+    };
+    const postFirst = await runAntigravityHook(postRuntime, {
+      specId: "watcher",
+      specEvent: "after_model_call",
+      authority: "enforcing",
+      antigravityEvent: "PostInvocation",
+      payload: {
+        hookEventName: "PostInvocation",
+        conversationId: "conv-3",
+        invocationNum: 1,
+        lastUserInput: "hello",
+      },
+      stopGuard: guard,
+    });
+    expect(postFirst).toEqual({ terminationBehavior: "force_continue" });
+
+    const postSecond = await runAntigravityHook(postRuntime, {
+      specId: "watcher",
+      specEvent: "after_model_call",
+      authority: "enforcing",
+      antigravityEvent: "PostInvocation",
+      payload: {
+        hookEventName: "PostInvocation",
+        conversationId: "conv-3",
+        invocationNum: 2,
+        lastUserInput: "hello",
+      },
+      stopGuard: guard,
+    });
+    expect(postSecond).toEqual({});
   });
 
   it("rejects specId mismatch and hookEventName mismatch", async () => {
@@ -212,16 +282,18 @@ describe("runAntigravityHook", () => {
     writeFileSync(
       runnerPath,
       `import { runAntigravityHookCli } from ${JSON.stringify(runHookDist)};
-const runtime = {
-  id: "comms",
-  handlers: {
-    session_start(ctx) {
-      console.log("NOISE_ON_STDOUT");
-      ctx.injectContext?.("conv=" + ctx.sessionId);
+await runAntigravityHookCli(() => {
+  console.log("FACTORY_NOISE_ON_STDOUT");
+  return {
+    id: "comms",
+    handlers: {
+      session_start(ctx) {
+        console.log("NOISE_ON_STDOUT");
+        ctx.injectContext?.("conv=" + ctx.sessionId);
+      },
     },
-  },
-};
-await runAntigravityHookCli(runtime);
+  };
+});
 `,
     );
 

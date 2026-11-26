@@ -235,11 +235,11 @@ describe("toAgentTool — ToolRegistry execution, security, and error surfacing"
     expect(res.content).toEqual([{ type: "text", text: "" }]);
   });
 
-  it("fails closed when execute() is invoked on a deprecated call missing auth/security", async () => {
+  it("fails eagerly at construction time when auth or security/registry is missing", () => {
     const tool = makeTool({ name: "unconfigured" });
-    const legacy = toAgentTool(tool);
-    await expect(
-      legacy.execute("call-legacy", {}, new AbortController().signal),
-    ).rejects.toThrow(/requires explicit `auth`/);
+    expect(() => toAgentTool(tool, {} as never)).toThrow(/requires explicit `auth`/);
+    expect(() => toAgentTool(tool, { auth: OWNER_AUTH } as never)).toThrow(
+      /requires explicit `security`/,
+    );
   });
 });

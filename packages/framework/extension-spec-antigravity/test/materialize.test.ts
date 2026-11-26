@@ -116,4 +116,45 @@ describe("materializeAntigravityPlugin", () => {
 
     expect(() => materializeAntigravityPlugin({ spec, outDir, strict: true })).toThrow(/strict mode/);
   });
+
+  it("reports MISSING_HOOK_RUNNER when declared hooks lack a built runner and fails in strict mode without partial writes", () => {
+    const outDir = makeTempDir("agy-missing-runner-");
+    const spec: PluginSpec = {
+      id: "comms",
+      description: "Comms",
+      hooks: [{ event: "session_start", authority: "side-effect" }],
+    };
+
+    expect(() => materializeAntigravityPlugin({ spec, outDir, strict: true })).toThrow(
+      /MISSING_HOOK_RUNNER/,
+    );
+    expect(existsSync(join(outDir, "plugin.json"))).toBe(false);
+    expect(existsSync(join(outDir, "hooks.json"))).toBe(false);
+
+    const nonStrict = materializeAntigravityPlugin({ spec, outDir });
+    expect(nonStrict.diagnostics.some((d) => d.code === "MISSING_HOOK_RUNNER")).toBe(true);
+  });
+
+  it("does not leave a partial update on disk when a skill directory is missing", () => {
+    const outDir = makeTempDir("agy-atomic-");
+    materializeAntigravityPlugin({
+      spec: { id: "comms", name: "v1", description: "Version 1" },
+      outDir,
+    });
+
+    expect(() =>
+      materializeAntigravityPlugin({
+        spec: {
+          id: "comms",
+          name: "v2",
+          description: "Version 2",
+          skills: [{ kind: "directory", dir: join(outDir, "missing-skill") }],
+        },
+        outDir,
+      }),
+    ).toThrow();
+
+    const manifest = JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"));
+    expect(manifest.name).toBe("v1");
+  });
 });

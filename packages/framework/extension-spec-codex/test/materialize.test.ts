@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -362,38 +363,90 @@ describe("materializeCodexPlugin", () => {
     ).toThrow(/disallowed shell characters/);
   });
 
-  it("materializes a declarative PluginSpec directly (MCP, skills, and portable hooks)", () => {
+  it("materializes legacy dist/hook-spec.cjs plugins via the pre-bundled standalone ESM launcher", () => {
     mkdirSync(join(outDir, "dist"), { recursive: true });
-    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
+    writeFileSync(
+      join(outDir, "dist", "hook-spec.cjs"),
+      `module.exports = {
+  id: "persona",
+  description: "Legacy CJS spec",
+  hooks: {
+    session_start: (_e, ctx) => ctx.injectContext("legacy-codex-ok"),
+  },
+};
+`,
+    );
+
     const manifest = materializeCodexPlugin({
-      spec: {
-        id: "comms",
-        name: "@gonk/codex-comms",
-        version: "2.0.0",
-        description: "Cross-harness messaging.",
-        author: { name: "Gonk Team", url: "https://example.com" },
-        homepage: "https://example.com/comms",
-        repository: { type: "git", url: "https://github.com/example/comms.git" },
-        mcpServers: {
-          "gonk-comms": {
-            transport: "http",
-            url: "https://comms.example.com/mcp",
-            bearerTokenEnvVar: "COMMS_TOKEN",
-          },
-        },
-        skills: [
-          { kind: "inline", name: "gonk-comms", description: "Comms skill", body: "# Comms" },
-        ],
-        hooks: [
-          { event: "session_start", authority: "boundary-context", timeoutSeconds: 10 },
-          { event: "after_tool", authority: "action-context", matcher: "Bash" },
-          { event: "before_tool", authority: "enforcing" }, // skipped: observe-only host
-          { event: "before_model_call", authority: "side-effect" }, // skipped: unsupported event
-        ],
-      },
+      spec: buildHookFixtureSpec(),
       outDir,
     });
+    expect(manifest.written).toContain("hooks/hooks.json");
+    expect(manifest.written).toContain("hooks/gonk-codex-hook.mjs");
 
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    const cmd = hooks.hooks.SessionStart[0].hooks[0].command as string;
+    const res = spawnSync(cmd, {
+      shell: true,
+      input: JSON.stringify({ hook_event_name: "SessionStart", source: "startup", cwd: outDir }),
+      encoding: "utf8",
+      env: { ...process.env, PLUGIN_ROOT: outDir },
+    });
+    expect(res.status).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: "legacy-codex-ok",
+      },
+    });
+  });
+
+  it("refuses to silently drop enforcing hooks on observe-only Codex, and surfaces diagnostics when strict: false", () => {
+    mkdirSync(join(outDir, "dist"), { recursive: true });
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
+
+    const spec = {
+      id: "comms",
+      name: "@gonk/codex-comms",
+      version: "2.0.0",
+      description: "Cross-harness messaging.",
+      author: { name: "Gonk Team", url: "https://example.com" },
+      homepage: "https://example.com/comms",
+      repository: { type: "git" as const, url: "https://github.com/example/comms.git" },
+      mcpServers: {
+        "gonk-comms": {
+          transport: "http" as const,
+          url: "https://comms.example.com/mcp",
+          bearerTokenEnvVar: "COMMS_TOKEN",
+        },
+      },
+      skills: [
+        { kind: "inline" as const, name: "gonk-comms", description: "Comms skill", body: "# Comms" },
+      ],
+      hooks: [
+        { event: "session_start" as const, authority: "boundary-context" as const, timeoutSeconds: 10 },
+        { event: "after_tool" as const, authority: "action-context" as const, matcher: "Bash" },
+        { event: "before_tool" as const, authority: "enforcing" as const },
+        { event: "before_model_call" as const, authority: "side-effect" as const },
+      ],
+    };
+
+    // By default, refusing to silently drop enforcing hooks throws:
+    expect(() => materializeCodexPlugin({ spec, outDir })).toThrow(
+      /refused to silently drop enforcing hook/,
+    );
+
+    // Explicit opt-out with diagnostic callback surfaces both diagnostics:
+    const diagnostics: import("../src/types.ts").MaterializationDiagnostic[] = [];
+    const manifest = materializeCodexPlugin({
+      spec,
+      outDir,
+      strict: false,
+      onDiagnostic: (d) => diagnostics.push(d),
+    });
+
+    expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_AUTHORITY" && d.severity === "error")).toBe(true);
+    expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_EVENT" && d.severity === "warning")).toBe(true);
     expect(manifest.packageName).toBe("@gonk/codex-comms");
     const pluginJson = JSON.parse(
       readFileSync(join(outDir, ".codex-plugin", "plugin.json"), "utf8"),

@@ -43,6 +43,9 @@ export interface ResolvedPluginPlacement {
   readonly enablementPath?: string;
   /** Optional manifest/registry file for explicit workspace registration (e.g. `.agents/plugins.json`). */
   readonly registryPath?: string;
+  /** Optional CLI flags required by the host to load a local/unregistered
+   *  plugin directory (e.g. Claude Code `["--plugin-dir", pluginDir]`). */
+  readonly loadArgs?: readonly string[];
 }
 
 export type PluginPlacementResolver = (input: ProviderPlacementInput) => ResolvedPluginPlacement;
@@ -257,7 +260,8 @@ export interface MaterializationDiagnostic {
     | "UNSUPPORTED_HOOK_EVENT"
     | "UNSUPPORTED_HOOK_AUTHORITY"
     | "UNSUPPORTED_MCP_FIELD"
-    | "HOOK_PERSISTS_INJECTION";
+    | "HOOK_PERSISTS_INJECTION"
+    | "MISSING_HOOK_RUNNER";
   readonly message: string;
   readonly event?: PortableHookEvent;
   readonly authority?: HookAuthority;

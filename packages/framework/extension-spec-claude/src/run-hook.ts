@@ -27,7 +27,9 @@ import type {
   PortableToolCall,
 } from "@gonk/extension-spec/plugin";
 
+import { CLAUDE_HOOK_DESCRIPTORS } from "./host-profile.ts";
 import { resolveClaudeHookSpecPath } from "./spec-path.ts";
+import type { ClaudeHookEvent } from "./types.ts";
 
 export const MAX_CLAUDE_HOOK_CONTEXT_CHARS = DEFAULT_MAX_HOOK_CONTEXT_CHARS;
 
@@ -125,9 +127,15 @@ export async function runClaudeHook(
     maxContextChars?: number;
   },
 ): Promise<ClaudeHookOutput> {
-  const hookEventName = SPEC_TO_CLAUDE_EVENT[opts.specEvent];
+  const hookEventName = SPEC_TO_CLAUDE_EVENT[opts.specEvent] as ClaudeHookEvent | undefined;
   if (!hookEventName) return {};
-  if (opts.authority !== undefined && !VALID_AUTHORITIES.has(opts.authority)) return {};
+  if (opts.authority !== undefined) {
+    if (!VALID_AUTHORITIES.has(opts.authority)) return {};
+    const descriptor = CLAUDE_HOOK_DESCRIPTORS[hookEventName];
+    if (!descriptor || !descriptor.supportedAuthorities.includes(opts.authority)) {
+      return {};
+    }
+  }
 
   const payload =
     opts.payload && typeof opts.payload === "object" && !Array.isArray(opts.payload)
@@ -263,16 +271,30 @@ export async function runClaudeHook(
     }
   }
 
+  const hasEnforcingDecision =
+    out.decision === "block" || out.hookSpecificOutput?.permissionDecision !== undefined;
+
   if (allowContext && CONTEXT_OUTPUT_EVENTS.has(hookEventName)) {
-    const additionalContext = joinAndCapContext(
-      captured,
-      opts.maxContextChars ?? MAX_CLAUDE_HOOK_CONTEXT_CHARS,
-    );
-    if (additionalContext) {
-      out.hookSpecificOutput = {
-        ...(out.hookSpecificOutput ?? { hookEventName }),
-        additionalContext,
-      };
+    try {
+      const additionalContext = joinAndCapContext(
+        captured,
+        opts.maxContextChars ?? MAX_CLAUDE_HOOK_CONTEXT_CHARS,
+      );
+      if (additionalContext) {
+        out.hookSpecificOutput = {
+          ...(out.hookSpecificOutput ?? { hookEventName }),
+          additionalContext,
+        };
+      }
+    } catch (err) {
+      // Never let an oversized context note discard an enforcing deny/block decision.
+      if (hasEnforcingDecision) {
+        process.stderr.write(
+          `[gonk-claude-hook] ${err instanceof Error ? err.message : String(err)}; preserving enforcing decision\n`,
+        );
+      } else {
+        throw err;
+      }
     }
   }
 

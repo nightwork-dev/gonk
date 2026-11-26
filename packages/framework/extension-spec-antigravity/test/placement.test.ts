@@ -43,13 +43,15 @@ describe("resolveAntigravityPluginPlacement", () => {
     });
   });
 
-  it("falls back to GEMINI_HOME when providerConfigRoot is omitted", () => {
+  it("uses HOME/.gemini for standalone agy when providerConfigRoot is omitted (ignoring GEMINI_HOME)", () => {
     const placed = resolveAntigravityPluginPlacement({
       pluginId: "comms",
       scope: "user",
-      env: { GEMINI_HOME: "/tmp/custom-gemini" },
+      env: { HOME: "/tmp/standalone-home", GEMINI_HOME: "/tmp/ignored-gemini" },
     });
-    expect(placed.pluginDir).toBe(join(resolve("/tmp/custom-gemini"), "config", "plugins", "comms"));
+    expect(placed.pluginDir).toBe(
+      join(resolve("/tmp/standalone-home"), ".gemini", "config", "plugins", "comms"),
+    );
   });
 
   it("rejects invalid plugin ids and missing workspaceRoot", () => {

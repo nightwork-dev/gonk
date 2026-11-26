@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 
 import {
   assertValidPluginId,
@@ -18,6 +18,7 @@ import type {
   McpServerEntry,
   PluginAuthor,
 } from "@gonk/extension-spec/plugin";
+import { safeJoin } from "@gonk/utils/path";
 
 import { ANTIGRAVITY_HOOK_DESCRIPTORS } from "./host-profile.ts";
 import { resolveAntigravityHookBinding } from "./placement.ts";
@@ -81,6 +82,7 @@ export function materializeAntigravityPlugin(
   // 1. Validate & build hooks.json before writing so `strict: true` fails cleanly.
   const hooksFile = buildHooksFile({
     spec,
+    pluginRoot,
     hookGroupName,
     nodeCommand,
     hookRunnerPath,
@@ -100,7 +102,6 @@ export function materializeAntigravityPlugin(
     }
   }
 
-  mkdirSync(pluginRoot, { recursive: true });
   const previous = readPreviousWrittenPaths(pluginRoot);
   const buffer = new PluginWriteBuffer(pluginRoot);
 
@@ -149,7 +150,7 @@ export function materializeAntigravityPlugin(
 export function unmaterializeAntigravityPlugin(opts: { outDir: string }): { removed: string[] } {
   return unmaterializeWithSidecar({
     outDir: opts.outDir,
-    ownedDirs: OWNERSHIP.ownedDirs,
+    ownership: OWNERSHIP,
   });
 }
 
@@ -232,6 +233,7 @@ function buildMcpConfig(
 
 function buildHooksFile(args: {
   readonly spec: MaterializeAntigravityOptions["spec"];
+  readonly pluginRoot: string;
   readonly hookGroupName: string;
   readonly nodeCommand: string;
   readonly hookRunnerPath: string;
@@ -288,6 +290,16 @@ function buildHooksFile(args: {
 
   if (count === 0) return undefined;
 
+  // Verify the referenced hook runner artifact exists on disk so unloadable
+  // hooks are surfaced explicitly (and rejected in `strict: true` mode).
+  if (!hookRunnerExists(args.pluginRoot, args.hookRunnerPath)) {
+    args.diagnostics.push({
+      severity: "error",
+      code: "MISSING_HOOK_RUNNER",
+      message: `Antigravity hook runner '${args.hookRunnerPath}' does not exist under '${args.pluginRoot}'; hooks.json commands will fail with MODULE_NOT_FOUND until it is built.`,
+    });
+  }
+
   // Deterministic key order inside the hook group.
   const orderedGroup: AntigravityNamedHookSpec = {};
   const eventOrder: readonly AntigravityHookEvent[] = [
@@ -307,6 +319,17 @@ function buildHooksFile(args: {
   }
 
   return { [args.hookGroupName]: orderedGroup };
+}
+
+function hookRunnerExists(pluginRoot: string, hookRunnerPath: string): boolean {
+  try {
+    const abs = isAbsolute(hookRunnerPath)
+      ? hookRunnerPath
+      : safeJoin(pluginRoot, hookRunnerPath.replace(/^\.\//, ""));
+    return statSync(abs).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function ensureTrailingNewline(content: string): string {

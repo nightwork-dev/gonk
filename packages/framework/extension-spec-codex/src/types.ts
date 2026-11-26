@@ -1,5 +1,6 @@
 import type { ExtensionSpec, SlashCommandSpec, SubcommandSpec } from "@gonk/extension-spec";
 import type {
+  MaterializationDiagnostic,
   MaterializationManifest,
   PluginAuthor,
   PluginHookRuntime,
@@ -8,6 +9,7 @@ import type {
 } from "@gonk/extension-spec/plugin";
 
 export type {
+  MaterializationDiagnostic,
   MaterializationManifest,
   PluginAuthor,
   PluginHookRuntime,
@@ -88,6 +90,15 @@ export interface MaterializeCodexOptions {
    *  Defaults to `gonk-${spec.id}` to match the existing gonk Codex packages and
    *  keep server identity distinct from Claude's bare capability keys. */
   mcpServerKey?: string;
+
+  /** When `true`, throw on any materialization diagnostic (including warnings
+   *  for dropped non-enforcing hooks). Dropped `enforcing` bindings always
+   *  throw unless `strict: false` is explicitly passed alongside `onDiagnostic`. */
+  strict?: boolean;
+
+  /** Optional diagnostic sink invoked whenever a portable hook binding cannot
+   *  be mapped onto Codex's native hook table. */
+  onDiagnostic?: (diagnostic: MaterializationDiagnostic) => void;
 }
 
 /** Shape of a single entry under `.mcp.json` -> `mcpServers`. Codex plugin

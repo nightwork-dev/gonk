@@ -57,14 +57,6 @@ export type ToAgentToolOptions = ToAgentToolBaseOptions &
       }
   );
 
-/** @deprecated Pass explicit `{ auth, security }` or `{ auth, registry }` via
- *  `ToAgentToolOptions`. Calling `execute()` on an AgentTool created without
- *  explicit `auth` and `security`/`registry` fails closed instead of bypassing
- *  `ToolRegistry`. */
-export interface LegacyToAgentToolOptions {
-  invokeContextLabel?: string;
-}
-
 const noopLogger: Logger = {
   debug: () => {},
   info: () => {},
@@ -77,25 +69,19 @@ const noopLogger: Logger = {
  * `AgentTool`. Execution routes through `ToolRegistry.invoke(...)` with
  * explicit `auth` + `security` (or a pre-configured `registry`), and surfaces
  * `{ type: "error" }` events as `AgentToolResult` with `isError: true`.
+ *
+ * Fails eagerly at construction time if `auth` or `security`/`registry` is
+ * omitted so unmigrated callers never advertise dead tools to the model.
  */
 export function toAgentTool(
   tool: ToolDefinition,
   opts: ToAgentToolOptions,
-): AgentTool<any, unknown>;
-/**
- * @deprecated Migrate callers to `toAgentTool(tool, { auth, security })` or
- * `toAgentTool(tool, { auth, registry })`. Metadata fields (`name`, `label`,
- * `description`, `parameters`) remain readable, but invoking `execute()`
- * without explicit `auth` and `security`/`registry` throws fail-closed.
- */
-export function toAgentTool(
-  tool: ToolDefinition,
-  opts?: LegacyToAgentToolOptions,
-): AgentTool<any, unknown>;
-export function toAgentTool(
-  tool: ToolDefinition,
-  opts: Partial<ToAgentToolOptions> = {},
 ): AgentTool<any, unknown> {
+  if (!opts || !opts.auth) {
+    throw new Error(
+      `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry (GR-83). Pass { auth, security } or { auth, registry }.`,
+    );
+  }
   const parameters = tool.inputJsonSchema
     ? (tool.inputJsonSchema as never)
     : Type.Object({}, { additionalProperties: true });
@@ -112,6 +98,11 @@ export function toAgentTool(
     resolvedRegistry = new ToolRegistry({ security: opts.security });
     resolvedRegistry.register(tool);
   }
+  if (!resolvedRegistry) {
+    throw new Error(
+      `toAgentTool('${tool.name}') requires explicit \`security\` (ToolRegistrySecurityOptions) or a pre-configured \`registry\` to execute through ToolRegistry.`,
+    );
+  }
 
   return {
     name: tool.name,
@@ -122,16 +113,6 @@ export function toAgentTool(
     ),
     parameters,
     async execute(_toolCallId, params, signal, onUpdate) {
-      if (!opts.auth) {
-        throw new Error(
-          `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry (GR-83). Pass { auth, security } or { auth, registry }.`,
-        );
-      }
-      if (!resolvedRegistry) {
-        throw new Error(
-          `toAgentTool('${tool.name}') requires explicit \`security\` (ToolRegistrySecurityOptions) or a pre-configured \`registry\` to execute through ToolRegistry.`,
-        );
-      }
 
       const baseCtx = makeBaseContext({
         signal: signal ?? new AbortController().signal,

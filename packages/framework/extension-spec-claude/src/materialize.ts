@@ -1,4 +1,3 @@
-import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { ExtensionSpec } from "@gonk/extension-spec";
@@ -16,15 +15,18 @@ import {
   type SweepOwnership,
 } from "@gonk/extension-spec/node";
 import type {
+  MaterializationDiagnostic,
   PluginSpec,
   PortableHookBinding,
-  PortableHookEvent,
 } from "@gonk/extension-spec/plugin";
 import { safeJoin } from "@gonk/utils/path";
 
-import { defaultCommandPlacement, defaultHookPlacement } from "./placement.ts";
+import {
+  defaultCommandPlacement,
+  defaultHookPlacement,
+  resolveClaudeHookBinding,
+} from "./placement.ts";
 import type {
-  ClaudeHookEvent,
   ClaudeHookMatcher,
   ClaudeHooksFile,
   ClaudePluginManifest,
@@ -53,15 +55,6 @@ const OWNERSHIP: SweepOwnership = {
   ownedRootFiles: new Set([MCP_FILE]),
 };
 
-const PORTABLE_TO_CLAUDE_EVENT: Readonly<Partial<Record<PortableHookEvent, ClaudeHookEvent>>> = {
-  session_start: "SessionStart",
-  session_end: "SessionEnd",
-  user_prompt_submit: "UserPromptSubmit",
-  before_tool: "PreToolUse",
-  after_tool: "PostToolUse",
-  turn_complete: "Stop",
-};
-
 // =============================================================================
 // Entry point
 // =============================================================================
@@ -87,8 +80,7 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
   const mcpServers = buildMcpServersPayload(opts, pluginSpec);
   const skills = opts.skills ?? pluginSpec?.skills;
   const hasSkills = Boolean(skills && skills.length > 0);
-
-  mkdirSync(pluginRoot, { recursive: true });
+  const hooksFile = buildHooksFile(opts, hookPlacement, opts.spec.id, dispatchBinary);
 
   const previous = readPreviousWrittenPaths(pluginRoot);
   const buffer = new PluginWriteBuffer(pluginRoot);
@@ -137,13 +129,12 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
     materializePluginSkills(buffer, skills, SKILLS_DIR);
   }
 
-  // 3. hooks/hooks.json — collect, sort, render
-  const hooksFile = buildHooksFile(opts.spec, hookPlacement, opts.spec.id, dispatchBinary);
+  // 3. hooks/hooks.json
   if (hasAnyHook(hooksFile)) {
     buffer.writeJson(join(HOOKS_DIR, HOOKS_FILE), hooksFile);
   }
 
-  // 4. Sidecar + sweep obsolete owned files
+  // 4. Sidecar + flush + sweep obsolete owned files
   return finalizeMaterialization({
     pluginRoot,
     specId: opts.spec.id,
@@ -159,7 +150,7 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
 export function unmaterializeClaudePlugin(opts: { outDir: string }): { removed: string[] } {
   return unmaterializeWithSidecar({
     outDir: opts.outDir,
-    ownedDirs: OWNERSHIP.ownedDirs,
+    ownership: OWNERSHIP,
   });
 }
 
@@ -278,11 +269,12 @@ function hasHeaderCaseInsensitive(headers: Record<string, string>, name: string)
 }
 
 function buildHooksFile(
-  spec: MaterializeClaudeOptions["spec"],
+  opts: MaterializeClaudeOptions,
   policy: NonNullable<MaterializeClaudeOptions["hookPlacement"]>,
   specId: string,
   dispatchBinary: string,
 ): ClaudeHooksFile {
+  const { spec } = opts;
   const grouped: Partial<Record<string, ClaudeHookMatcher[]>> = {};
 
   if (Array.isArray(spec.hooks)) {
@@ -293,10 +285,12 @@ function buildHooksFile(
       if (auth !== 0) return auth;
       return (a.matcher ?? "").localeCompare(b.matcher ?? "");
     });
+    const diagnostics: MaterializationDiagnostic[] = [];
     for (const binding of bindings) {
-      const event = PORTABLE_TO_CLAUDE_EVENT[binding.event];
-      if (!event) continue;
-      const list = (grouped[event] ??= []);
+      const resolved = resolveClaudeHookBinding(binding);
+      diagnostics.push(...resolved.diagnostics);
+      if (!resolved.hostEvent) continue;
+      const list = (grouped[resolved.hostEvent] ??= []);
       list.push({
         matcher: binding.matcher ?? "*",
         hooks: [
@@ -312,6 +306,20 @@ function buildHooksFile(
           },
         ],
       });
+    }
+    for (const d of diagnostics) {
+      opts.onDiagnostic?.(d);
+    }
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    if (errors.length > 0 && !(opts.strict === false && opts.onDiagnostic !== undefined)) {
+      throw new Error(
+        `Claude materialization refused to silently drop enforcing hook binding(s) for '${spec.id}':\n${errors.map((e) => `- [${e.code}] ${e.message}`).join("\n")}`,
+      );
+    }
+    if (opts.strict === true && diagnostics.length > 0) {
+      throw new Error(
+        `Claude materialization failed in strict mode for '${spec.id}':\n${diagnostics.map((d) => `- [${d.code}] ${d.message}`).join("\n")}`,
+      );
     }
   } else {
     const specEvents = Object.keys(spec.hooks ?? {}).sort();
