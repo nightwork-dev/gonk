@@ -88,14 +88,15 @@ export interface AntigravityWorkspaceBindingOptions {
 
 function resolveWorkspaceBindingDir(opts: AntigravityWorkspaceBindingOptions): string {
   if (opts.bindingDir) return opts.bindingDir;
-  if (opts.homeRoot) {
-    return join(opts.homeRoot, ".agents", "gonk", "antigravity-workspaces");
-  }
-  const env = opts.env;
-  if (env?.PLUGIN_DATA?.trim()) {
-    return join(env.PLUGIN_DATA.trim(), "workspace-bindings");
-  }
-  const home = env?.HOME?.trim() || homedir();
+  // Always derive the default binding directory from the user's home root
+  // rather than `PLUGIN_DATA`: Antigravity sets `PLUGIN_DATA` for plugin MCP
+  // servers while lifecycle hooks may run without it, so branching on
+  // `PLUGIN_DATA` would split hook writes and MCP reads into different dirs.
+  const home =
+    opts.homeRoot?.trim() ||
+    opts.env?.HOME?.trim() ||
+    opts.env?.USERPROFILE?.trim() ||
+    homedir();
   return join(home, ".agents", "gonk", "antigravity-workspaces");
 }
 

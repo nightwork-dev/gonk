@@ -58,10 +58,10 @@ describe("acquireAntigravityStorage", () => {
     }
   });
 
-  it("joins hook workspace binding with MCP _meta conversationId and isolates two conversations in one workspace", async () => {
+  it("joins hook workspace binding with MCP _meta conversationId across differing PLUGIN_DATA envs and isolates two conversations in one workspace", async () => {
     const home = makeTempDir("agy-comms-home-");
+    const pluginData = makeTempDir("agy-comms-plugin-data-");
     const workspace = makeTempDir("agy-comms-ws-");
-    const bindingDir = join(home, "workspace-bindings");
     mkdirSync(join(workspace, ".git"), { recursive: true });
 
     const runtime = {
@@ -71,14 +71,15 @@ describe("acquireAntigravityStorage", () => {
       },
     };
 
-    // 1. Hooks run for two distinct conversations in the SAME workspace and persist their bindings.
+    // 1. Hooks run WITHOUT PLUGIN_DATA (and without an explicit bindingDir override),
+    //    while MCP runs WITH PLUGIN_DATA set — matching real Antigravity runtime env split.
     await runAntigravityHook(runtime, {
       specId: "comms",
       specEvent: "session_start",
       authority: "side-effect",
       antigravityEvent: "SessionStart",
       payload: { hookEventName: "SessionStart", conversationId: "conv-alpha", cwd: workspace },
-      workspaceBindingDir: bindingDir,
+      env: { HOME: home },
     });
     await runAntigravityHook(runtime, {
       specId: "comms",
@@ -86,24 +87,25 @@ describe("acquireAntigravityStorage", () => {
       authority: "side-effect",
       antigravityEvent: "SessionStart",
       payload: { hookEventName: "SessionStart", conversationId: "conv-beta", cwd: workspace },
-      workspaceBindingDir: bindingDir,
+      env: { HOME: home, PLUGIN_DATA: pluginData },
     });
 
-    // 2. Subsequent MCP tool calls carry ONLY `_meta` conversation_id (no cwd/workspacePaths),
-    //    yet resolve the exact same workspaceRoot and distinct per-conversation session IDs.
+    // 2. Subsequent MCP tool calls carry ONLY `_meta` conversation_id (no cwd/workspacePaths,
+    //    no explicit bindingDir), with PLUGIN_DATA set on alpha and omitted on beta.
+    //    Both must resolve the exact same workspaceRoot and distinct per-conversation session IDs.
     const alphaId = resolveAntigravityConversationIdentity({
       meta: {
         [ANTIGRAVITY_META_CONVERSATION_ID]: "conv-alpha",
         [ANTIGRAVITY_META_ROOT_CONVERSATION_ID]: "conv-alpha",
       },
-      bindingDir,
+      env: { HOME: home, PLUGIN_DATA: pluginData },
     });
     const betaId = resolveAntigravityConversationIdentity({
       meta: {
         [ANTIGRAVITY_META_CONVERSATION_ID]: "conv-beta",
         [ANTIGRAVITY_META_ROOT_CONVERSATION_ID]: "conv-beta",
       },
-      bindingDir,
+      env: { HOME: home },
     });
 
     expect(alphaId?.identityKind).toBe("session");
@@ -111,6 +113,9 @@ describe("acquireAntigravityStorage", () => {
     expect(alphaId?.workspaceRoot).toBeTruthy();
     expect(alphaId?.workspaceRoot).toBe(betaId?.workspaceRoot);
     expect(alphaId?.scopeSessionId).not.toBe(betaId?.scopeSessionId);
+    // Confirm bindings were persisted under the shared home dir, never split into PLUGIN_DATA.
+    expect(existsSync(join(home, ".agents", "gonk", "antigravity-workspaces"))).toBe(true);
+    expect(existsSync(join(pluginData, "workspace-bindings"))).toBe(false);
 
     const alphaEnv = {
       cwd: alphaId!.workspaceRoot!,

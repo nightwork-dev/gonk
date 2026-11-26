@@ -23,6 +23,7 @@ afterEach(() => {
 
 describe("runAntigravityHook", () => {
   it("emits injectSteps on SessionStart with boundary-context and suppresses handler stdout", async () => {
+    const home = makeTempDir("agy-home-");
     const workspace = makeTempDir("agy-ws-");
     const runtime: PluginHookRuntime = {
       id: "comms",
@@ -40,6 +41,7 @@ describe("runAntigravityHook", () => {
       specEvent: "session_start",
       authority: "boundary-context",
       antigravityEvent: "SessionStart",
+      env: { HOME: home },
       payload: {
         hookEventName: "SessionStart",
         conversationId: "conv-42",
@@ -210,7 +212,8 @@ describe("runAntigravityHook", () => {
     });
     expect(nextTurnSecond).toEqual({});
 
-    // 4. PostInvocation force_continue also respects continuationActive and stopGuard
+    // 4. PostInvocation force_continue respects stopGuard even as initialNumSteps grows
+    //    across consecutive invocations within the same turn, and resets cleanly on a new turn.
     const postRuntime: PluginHookRuntime = {
       id: "watcher",
       handlers: {
@@ -228,6 +231,7 @@ describe("runAntigravityHook", () => {
         hookEventName: "PostInvocation",
         conversationId: "conv-3",
         invocationNum: 1,
+        initialNumSteps: 5,
         lastUserInput: "hello",
       },
       stopGuard: guard,
@@ -243,11 +247,61 @@ describe("runAntigravityHook", () => {
         hookEventName: "PostInvocation",
         conversationId: "conv-3",
         invocationNum: 2,
+        initialNumSteps: 7,
         lastUserInput: "hello",
       },
       stopGuard: guard,
     });
     expect(postSecond).toEqual({});
+
+    const postThird = await runAntigravityHook(postRuntime, {
+      specId: "watcher",
+      specEvent: "after_model_call",
+      authority: "enforcing",
+      antigravityEvent: "PostInvocation",
+      payload: {
+        hookEventName: "PostInvocation",
+        conversationId: "conv-3",
+        invocationNum: 3,
+        initialNumSteps: 9,
+        lastUserInput: "hello",
+      },
+      stopGuard: guard,
+    });
+    expect(postThird).toEqual({});
+
+    // A new turn with identical prompt text resets invocationNum back to 1 -> allowed once.
+    const postNextTurnFirst = await runAntigravityHook(postRuntime, {
+      specId: "watcher",
+      specEvent: "after_model_call",
+      authority: "enforcing",
+      antigravityEvent: "PostInvocation",
+      payload: {
+        hookEventName: "PostInvocation",
+        conversationId: "conv-3",
+        invocationNum: 1,
+        initialNumSteps: 12,
+        lastUserInput: "hello",
+      },
+      stopGuard: guard,
+    });
+    expect(postNextTurnFirst).toEqual({ terminationBehavior: "force_continue" });
+
+    const postNextTurnSecond = await runAntigravityHook(postRuntime, {
+      specId: "watcher",
+      specEvent: "after_model_call",
+      authority: "enforcing",
+      antigravityEvent: "PostInvocation",
+      payload: {
+        hookEventName: "PostInvocation",
+        conversationId: "conv-3",
+        invocationNum: 2,
+        initialNumSteps: 14,
+        lastUserInput: "hello",
+      },
+      stopGuard: guard,
+    });
+    expect(postNextTurnSecond).toEqual({});
   });
 
   it("rejects specId mismatch and hookEventName mismatch", async () => {
@@ -297,10 +351,12 @@ await runAntigravityHookCli(() => {
 `,
     );
 
+    const home = makeTempDir("agy-cli-home-");
     const res = spawnSync(
       process.execPath,
       [runnerPath, "comms", "session_start", "boundary-context", "SessionStart"],
       {
+        env: { ...process.env, HOME: home },
         input: JSON.stringify({
           hookEventName: "SessionStart",
           conversationId: "subproc-conv-9",

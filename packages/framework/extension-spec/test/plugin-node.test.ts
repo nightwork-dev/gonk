@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -148,6 +148,88 @@ describe("@gonk/extension-spec/plugin & /node", () => {
     unmaterializeWithSidecar({ outDir, ownership });
     expect(existsSync(keepFile)).toBe(true);
     expect(existsSync(victimFile)).toBe(true);
+  });
+
+  it("rejects file-vs-directory collisions before mutating disk and rolls back mid-flush write errors", () => {
+    const outDir = makeTempDir("gonk-atomic-flush-");
+    const ownership = {
+      ownedDirs: new Set(["skills"]),
+      ownedRootFiles: new Set(["plugin.json"]),
+    };
+
+    const v1 = new PluginWriteBuffer(outDir);
+    v1.writeJson("plugin.json", { name: "v1" });
+    finalizeMaterialization({
+      pluginRoot: outDir,
+      specId: "demo",
+      packageName: "@gonk/demo",
+      buffer: v1,
+      previous: readPreviousWrittenPaths(outDir),
+      ownership,
+    });
+    const sidecarBefore = readFileSync(join(outDir, ".gonk-materialize.json"), "utf8");
+
+    // 1. Existing regular file named `skills` blocks creating `skills/foo/SKILL.md`.
+    //    `plugin.json` and `.gonk-materialize.json` must remain completely untouched at v1.
+    writeFileSync(join(outDir, "skills"), "not-a-directory", "utf8");
+
+    const v2 = new PluginWriteBuffer(outDir);
+    v2.writeJson("plugin.json", { name: "v2" });
+    v2.writeText("skills/foo/SKILL.md", renderSkillMarkdown({ name: "foo", description: "Foo", body: "body" }));
+    expect(() =>
+      finalizeMaterialization({
+        pluginRoot: outDir,
+        specId: "demo",
+        packageName: "@gonk/demo",
+        buffer: v2,
+        previous: readPreviousWrittenPaths(outDir),
+        ownership,
+      }),
+    ).toThrow(/non-directory/);
+
+    expect(JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"))).toEqual({ name: "v1" });
+    expect(readFileSync(join(outDir, ".gonk-materialize.json"), "utf8")).toBe(sidecarBefore);
+    expect(readFileSync(join(outDir, "skills"), "utf8")).toBe("not-a-directory");
+
+    // 2. Dangling symlink at a target path must also be rejected before any writes.
+    rmSync(join(outDir, "skills"));
+    const outsideNonexistent = join(makeTempDir("gonk-dangling-"), "created-outside.txt");
+    symlinkSync(outsideNonexistent, join(outDir, "dangling.txt"));
+
+    const danglingBuf = new PluginWriteBuffer(outDir);
+    danglingBuf.writeJson("plugin.json", { name: "v2-dangling" });
+    danglingBuf.writeText("dangling.txt", "should-not-write");
+    expect(() => danglingBuf.flush()).toThrow(/symbolic link/);
+    expect(existsSync(outsideNonexistent)).toBe(false);
+    expect(JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"))).toEqual({ name: "v1" });
+    rmSync(join(outDir, "dangling.txt"));
+
+    // 3. Mid-flush write failure (read-only target subdirectory) rolls back earlier writes.
+    if (process.getuid?.() !== 0) {
+      const roSubdir = join(outDir, "skills", "locked");
+      mkdirSync(roSubdir, { recursive: true });
+      chmodSync(roSubdir, 0o555);
+      try {
+        const v3 = new PluginWriteBuffer(outDir);
+        v3.writeJson("plugin.json", { name: "v3" });
+        v3.writeText("skills/locked/SKILL.md", "cannot write here");
+        expect(() =>
+          finalizeMaterialization({
+            pluginRoot: outDir,
+            specId: "demo",
+            packageName: "@gonk/demo",
+            buffer: v3,
+            previous: readPreviousWrittenPaths(outDir),
+            ownership,
+          }),
+        ).toThrow();
+
+        expect(JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"))).toEqual({ name: "v1" });
+        expect(readFileSync(join(outDir, ".gonk-materialize.json"), "utf8")).toBe(sidecarBefore);
+      } finally {
+        chmodSync(roSubdir, 0o755);
+      }
+    }
   });
 
   it("copies canonical skill directories verbatim and rejects symlinks", () => {

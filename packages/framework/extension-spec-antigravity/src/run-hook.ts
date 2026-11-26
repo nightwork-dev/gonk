@@ -465,6 +465,13 @@ function buildContinuationTurnKey(
 ): string {
   const conv = typeof payload.conversationId === "string" ? payload.conversationId : "unknown";
   const lastInput = typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+  // Antigravity's `PostInvocation` sets `initialNumSteps` to the current
+  // trajectory size, which increases across consecutive invocations within the
+  // same user turn. Omit it for `PostInvocation` and rely on `invocationNum`
+  // sequence-reset detection so repeated invocations in one turn share a key.
+  if (event === "PostInvocation") {
+    return `${event}\0${conv}\0${lastInput}`;
+  }
   const initialSteps =
     typeof payload.initialNumSteps === "number" ? String(payload.initialNumSteps) : "";
   return `${event}\0${conv}\0${initialSteps}\0${lastInput}`;

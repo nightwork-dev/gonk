@@ -13,9 +13,10 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   rmSync,
-  statSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
@@ -47,17 +48,30 @@ export function shellQuote(value: string): string {
 // Filesystem containment (lexical + symlink / realpath verification)
 // =============================================================================
 
+function safeLstat(filePath: string): Stats | null {
+  try {
+    return lstatSync(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 /** Verify `relPath` stays strictly inside `pluginRoot` both lexically
- *  (`safeJoin`) and on the real filesystem (no intermediate or target symlink
- *  may redirect writes or deletes outside `pluginRoot`). */
+ *  (`safeJoin`) and on the real filesystem (no intermediate or target symlink,
+ *  including dangling symlinks, may redirect writes or deletes outside
+ *  `pluginRoot`). */
 export function assertContainedRealPath(pluginRoot: string, relPath: string): string {
   const resolvedRoot = resolve(pluginRoot);
   const abs = safeJoin(resolvedRoot, relPath);
 
-  if (existsSync(resolvedRoot)) {
-    const rootStat = lstatSync(resolvedRoot);
+  const rootStat = safeLstat(resolvedRoot);
+  if (rootStat) {
     if (rootStat.isSymbolicLink()) {
       throw new Error(`Plugin root must not be a symbolic link: ${resolvedRoot}`);
+    }
+    if (!rootStat.isDirectory()) {
+      throw new Error(`Plugin root must be a directory: ${resolvedRoot}`);
     }
     const realRoot = realpathSync(resolvedRoot);
     const relFromRoot = relative(resolvedRoot, abs);
@@ -65,19 +79,22 @@ export function assertContainedRealPath(pluginRoot: string, relPath: string): st
 
     const segments = relFromRoot.split(sep).filter(Boolean);
     let current = resolvedRoot;
-    for (const seg of segments) {
-      current = join(current, seg);
-      if (!existsSync(current)) {
+    for (let i = 0; i < segments.length; i += 1) {
+      current = join(current, segments[i]!);
+      const stat = safeLstat(current);
+      if (!stat) {
         // Remaining segments do not exist yet, so they cannot be symlinks.
         break;
       }
-      const stat = lstatSync(current);
       if (stat.isSymbolicLink()) {
         throw new Error(`Path traverses a symbolic link inside plugin root: ${current}`);
       }
       const realCurrent = realpathSync(current);
       if (realCurrent !== realRoot && !realCurrent.startsWith(`${realRoot}${sep}`)) {
         throw new Error(`Resolved path escapes plugin root: ${current}`);
+      }
+      if (i < segments.length - 1 && !stat.isDirectory()) {
+        throw new Error(`Cannot traverse non-directory path inside plugin root: ${current}`);
       }
     }
   }
@@ -94,7 +111,8 @@ export function assertContainedRealPath(pluginRoot: string, relPath: string): st
  *  All writes are validated and buffered in memory first so an error midway
  *  through preparing manifests, hooks, or skills never leaves a partially
  *  updated plugin tree on disk. Call `flush()` (or `finalizeMaterialization`)
- *  to verify realpath containment and commit all staged files at once. */
+ *  to verify realpath containment and commit all staged files atomically with
+ *  rollback on mid-flush failure. */
 export class PluginWriteBuffer {
   private readonly staged = new Map<string, string | Buffer>();
   readonly pluginRoot: string;
@@ -123,39 +141,155 @@ export class PluginWriteBuffer {
     return [...this.staged.keys()].sort();
   }
 
-  /** Validate filesystem containment for every staged target, then write all
-   *  buffered entries to disk (with `.gonk-materialize.json` written last). */
+  /** Pre-validate filesystem containment and directory/file structure for every
+   *  staged target, then commit all buffered entries with automatic rollback on
+   *  any mid-flush error (writing `.gonk-materialize.json` last). */
   flush(): void {
-    if (existsSync(this.pluginRoot) && lstatSync(this.pluginRoot).isSymbolicLink()) {
-      throw new Error(`Plugin root must not be a symbolic link: ${this.pluginRoot}`);
+    const rootStat = safeLstat(this.pluginRoot);
+    if (rootStat) {
+      if (rootStat.isSymbolicLink()) {
+        throw new Error(`Plugin root must not be a symbolic link: ${this.pluginRoot}`);
+      }
+      if (!rootStat.isDirectory()) {
+        throw new Error(`Plugin root must be a directory: ${this.pluginRoot}`);
+      }
     }
 
     const keys = this.relativePaths();
-    // Pre-validate every path against existing symlinks before mutating disk.
+
+    // Pre-flight 1: detect file-vs-directory conflicts within the staged batch itself.
+    const requiredDirPrefixes = new Set<string>();
+    for (const rel of keys) {
+      const parts = rel.split("/").filter(Boolean);
+      for (let i = 1; i < parts.length; i += 1) {
+        requiredDirPrefixes.add(parts.slice(0, i).join("/"));
+      }
+    }
+    for (const rel of keys) {
+      if (requiredDirPrefixes.has(rel)) {
+        throw new Error(
+          `Cannot stage file '${rel}' because another staged entry requires it to be a directory`,
+        );
+      }
+    }
+
+    // Pre-flight 2: verify containment, symlink safety, ancestor directories, and
+    // target leaf types for every entry before mutating anything on disk.
     const targets: Array<{ rel: string; abs: string; data: string | Buffer }> = [];
     for (const rel of keys) {
       const abs = assertContainedRealPath(this.pluginRoot, rel);
+      const segments = relative(this.pluginRoot, abs).split(sep).filter(Boolean);
+      let current = this.pluginRoot;
+      for (let i = 0; i < segments.length; i += 1) {
+        current = join(current, segments[i]!);
+        const stat = safeLstat(current);
+        if (!stat) break;
+        if (stat.isSymbolicLink()) {
+          throw new Error(`Path traverses a symbolic link inside plugin root: ${current}`);
+        }
+        const isLeaf = i === segments.length - 1;
+        if (!isLeaf && !stat.isDirectory()) {
+          throw new Error(`Cannot create directory under non-directory path: ${current}`);
+        }
+        if (isLeaf && !stat.isFile()) {
+          throw new Error(`Cannot overwrite non-file path inside plugin root: ${current}`);
+        }
+      }
       targets.push({ rel, abs, data: this.staged.get(rel)! });
     }
 
-    mkdirSync(this.pluginRoot, { recursive: true });
+    // Commit phase with transactional rollback so any unexpected mid-flush failure
+    // restores previously existing files and prunes newly created directories.
+    const createdDirs: string[] = [];
+    const backups: Array<{ abs: string; existed: boolean; previousContent?: Buffer }> = [];
+    const tempFiles: string[] = [];
 
-    // Write regular content files first, sidecar manifest last.
-    const regular = targets.filter((t) => t.rel !== MATERIALIZE_MANIFEST_FILE);
-    const sidecar = targets.filter((t) => t.rel === MATERIALIZE_MANIFEST_FILE);
+    const ensureDirTracked = (dirPath: string): void => {
+      const missing: string[] = [];
+      let cursor = resolve(dirPath);
+      while (!safeLstat(cursor)) {
+        missing.push(cursor);
+        const parent = dirname(cursor);
+        if (parent === cursor) break;
+        cursor = parent;
+      }
+      for (let i = missing.length - 1; i >= 0; i -= 1) {
+        mkdirSync(missing[i]!);
+        createdDirs.push(missing[i]!);
+      }
+    };
 
-    for (const entry of [...regular, ...sidecar]) {
-      const parent = dirname(entry.abs);
-      if (parent !== this.pluginRoot) {
-        assertContainedRealPath(this.pluginRoot, relative(this.pluginRoot, parent));
-        mkdirSync(parent, { recursive: true });
+    try {
+      ensureDirTracked(this.pluginRoot);
+
+      // Write regular content files first, sidecar manifest last.
+      const regular = targets.filter((t) => t.rel !== MATERIALIZE_MANIFEST_FILE);
+      const sidecar = targets.filter((t) => t.rel === MATERIALIZE_MANIFEST_FILE);
+      const ordered = [...regular, ...sidecar];
+
+      for (let idx = 0; idx < ordered.length; idx += 1) {
+        const entry = ordered[idx]!;
+        const parent = dirname(entry.abs);
+        if (parent !== this.pluginRoot) {
+          assertContainedRealPath(this.pluginRoot, relative(this.pluginRoot, parent));
+          ensureDirTracked(parent);
+        }
+        assertContainedRealPath(this.pluginRoot, entry.rel);
+
+        const existingStat = safeLstat(entry.abs);
+        if (existingStat) {
+          if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+            throw new Error(`Cannot overwrite non-file path inside plugin root: ${entry.abs}`);
+          }
+          backups.push({
+            abs: entry.abs,
+            existed: true,
+            previousContent: readFileSync(entry.abs),
+          });
+        } else {
+          backups.push({ abs: entry.abs, existed: false });
+        }
+
+        const tmpPath = join(
+          parent,
+          `.gonk-tmp-${process.pid}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}`,
+        );
+        tempFiles.push(tmpPath);
+        if (typeof entry.data === "string") {
+          writeFileSync(tmpPath, entry.data, "utf8");
+        } else {
+          writeFileSync(tmpPath, entry.data);
+        }
+        renameSync(tmpPath, entry.abs);
+        tempFiles.pop();
       }
-      assertContainedRealPath(this.pluginRoot, entry.rel);
-      if (typeof entry.data === "string") {
-        writeFileSync(entry.abs, entry.data, "utf8");
-      } else {
-        writeFileSync(entry.abs, entry.data);
+    } catch (err) {
+      // Best-effort cleanup of any live temp file.
+      for (let i = tempFiles.length - 1; i >= 0; i -= 1) {
+        try {
+          rmSync(tempFiles[i]!, { force: true });
+        } catch {
+          // Ignore cleanup errors.
+        }
       }
+      // Best-effort rollback of modified/created target files in reverse order.
+      for (let i = backups.length - 1; i >= 0; i -= 1) {
+        const b = backups[i]!;
+        try {
+          if (b.existed && b.previousContent !== undefined) {
+            writeFileSync(b.abs, b.previousContent);
+          } else {
+            rmSync(b.abs, { force: true });
+          }
+        } catch {
+          // Best-effort rollback.
+        }
+      }
+      // Remove any newly created directories that are now empty.
+      for (let i = createdDirs.length - 1; i >= 0; i -= 1) {
+        pruneIfEmpty(createdDirs[i]!);
+      }
+      throw err;
     }
   }
 }
