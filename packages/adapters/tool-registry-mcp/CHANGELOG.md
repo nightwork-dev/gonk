@@ -1,5 +1,13 @@
 # @gonk/tool-registry-mcp
 
+## 0.13.6
+
+### Patch Changes
+
+- @gonk/tool-registry@0.13.6
+  - @gonk/auth@0.13.6
+  - @gonk/tool-orchestrator@0.13.6
+
 ## 0.13.5
 
 ### Patch Changes

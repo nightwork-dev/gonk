@@ -1,5 +1,17 @@
 # @gonk/skills
 
+## 0.13.6
+
+### Patch Changes
+
+- 1f6bd92: A generated substrate folder now ignores itself in git. `ensureSubstrateDir(dir)` creates the folder and writes a `.gitignore` of `*` into every `.agents/<kind>` (or legacy `.gonk/<kind>`) folder on the path whose kind is generated state (`memory`, `knowledge`, `sessions`, `store`, `gonk`, `pi-state`, `memory-state`, `autotune-claims`, `objective-watch`), only when absent. Host storage, the filesystem and Mirk store backends, and skill transactions use it, so a session started inside a repository leaves `git status` clean. `.agents/` itself stays visible for authored files such as `index.md` and `skills/`.
+- Updated dependencies [1f6bd92]
+  - @gonk/scope@0.13.6
+  - @gonk/store@0.13.6
+  - @gonk/tool-registry@0.13.6
+  - @gonk/auth@0.13.6
+  - @gonk/context@0.13.6
+
 ## 0.13.5
 
 ### Patch Changes

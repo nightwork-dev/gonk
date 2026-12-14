@@ -1,5 +1,11 @@
 # @gonk/tool-registry
 
+## 0.13.6
+
+### Patch Changes
+
+- @gonk/auth@0.13.6
+
 ## 0.13.5
 
 ### Patch Changes

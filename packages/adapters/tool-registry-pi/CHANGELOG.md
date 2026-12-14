@@ -1,5 +1,15 @@
 # @gonk/tool-registry-pi
 
+## 0.13.6
+
+### Patch Changes
+
+- Updated dependencies [1f6bd92]
+  - @gonk/scope@0.13.6
+  - @gonk/tool-registry@0.13.6
+  - @gonk/auth@0.13.6
+  - @gonk/tool-orchestrator@0.13.6
+
 ## 0.13.5
 
 ### Patch Changes

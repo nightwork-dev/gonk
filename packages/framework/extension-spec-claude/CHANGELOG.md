@@ -1,5 +1,15 @@
 # @gonk/extension-spec-claude
 
+## 0.13.6
+
+### Patch Changes
+
+- Updated dependencies [1f6bd92]
+  - @gonk/scope@0.13.6
+  - @gonk/store@0.13.6
+  - @gonk/extension-spec@0.13.6
+  - @gonk/utils@0.13.6
+
 ## 0.13.5
 
 ### Patch Changes
