@@ -25,8 +25,10 @@ export {
 export type { FindProjectRootOptions } from "./resolver.ts";
 export {
   NATIVE_HOST_ROOT_KINDS,
+  SUBSTRATE_GITIGNORE,
   SUBSTRATE_NS,
   SUBSTRATE_STUB_FILE,
+  ensureSubstrateDir,
   nativeSubstrateMirror,
   readSubstrateStub,
   resolveNativeSubstrateHome,

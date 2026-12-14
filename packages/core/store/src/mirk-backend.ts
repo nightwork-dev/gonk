@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
 
-import type { ScopeStore } from "@gonk/scope";
+import { ensureSubstrateDir, type ScopeStore } from "@gonk/scope";
 import type { SyncStore } from "@mirk/store";
 import type { VectorStore as MirkVectorStore } from "@mirk/store/vector";
 
@@ -79,7 +79,7 @@ export class MirkStoreBackend implements StoreBackend {
   private vectorFacet: MirkVectorStore | undefined;
 
   constructor(dir: string) {
-    mkdirSync(dir, { recursive: true });
+    ensureSubstrateDir(dir);
     this.dbPath = join(dir, DB_FILE);
     this.adapter = new SqliteAdapter({ path: this.dbPath });
     this.kv = this.adapter.kv;

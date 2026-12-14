@@ -1,7 +1,6 @@
 import {
   appendFileSync,
   existsSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readSync,
@@ -12,6 +11,8 @@ import {
   closeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { ensureSubstrateDir } from "@gonk/scope";
 
 import { atomicWriteBytes, atomicWriteJson, atomicWriteText } from "@gonk/utils/fs";
 import { safeKeyPath } from "@gonk/utils/path";
@@ -111,7 +112,7 @@ export class FsStoreBackend implements StoreBackend {
 
   blobPut(key: string, bytes: Uint8Array, opts?: BlobPutOptions): void {
     const path = this.blobPath(key);
-    mkdirSync(dirname(path), { recursive: true });
+    ensureSubstrateDir(dirname(path));
     atomicWriteBytes(path, bytes);
     const mimePath = `${path}.mime`;
     if (opts?.mimeType) {
@@ -175,7 +176,7 @@ export class FsStoreBackend implements StoreBackend {
       throw new Error("LogStore.append: record is not JSON-serializable");
     }
     const path = join(this.dir, LOG_FILE);
-    mkdirSync(dirname(path), { recursive: true });
+    ensureSubstrateDir(dirname(path));
     const offset = existsSync(path) ? statSync(path).size : 0;
     appendFileSync(path, `${line}\n`);
     return offset;
@@ -289,7 +290,7 @@ export class FsStoreBackend implements StoreBackend {
 
   private writeVectors(all: Map<string, VectorEntry>): void {
     const path = this.vectorsPath();
-    mkdirSync(dirname(path), { recursive: true });
+    ensureSubstrateDir(dirname(path));
     const body = [...all.values()].map((e) => JSON.stringify(e)).join("\n");
     atomicWriteText(path, body ? `${body}\n` : "");
   }

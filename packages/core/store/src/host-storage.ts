@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { canonicalPath, resolveTierHomes, type ScopeEnvironment, type ScopeName, type ScopeStore } from "@gonk/scope";
+import { canonicalPath, ensureSubstrateDir, resolveTierHomes, type ScopeEnvironment, type ScopeName, type ScopeStore } from "@gonk/scope";
 import { InMemoryKv, type SyncStore } from "@mirk/store";
 import { SqliteAdapter } from "@mirk/store/sqlite";
 import type { VectorStore } from "@mirk/store/vector";
@@ -185,7 +185,7 @@ function dynamicBoundState(scope: ScopeStore, source: HostStorageSource, default
 }
 
 function physicalDbPath(requested: string): string {
-  mkdirSync(dirname(requested), { recursive: true });
+  ensureSubstrateDir(dirname(requested));
   return canonicalPath(requested);
 }
 

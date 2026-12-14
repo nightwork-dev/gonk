@@ -34,6 +34,7 @@ import type { ContextContributor } from "@gonk/context";
 import {
   canonicalPath,
   createScope,
+  ensureSubstrateDir,
   SCOPE_RESOLUTION_ORDER,
   resolveTierHomes,
   substrateDir,
@@ -1605,7 +1606,7 @@ class FilesystemSkillTransactionStore {
         : undefined
     );
     const namespace = this.namespace(scope, home);
-    mkdirSync(namespace, { recursive: true });
+    ensureSubstrateDir(namespace);
     const releaseLock = this.tryAcquireLock(scope, namespace);
     if (!releaseLock) {
       throw new Error(`Another skill transaction is active in scope: ${scope}`);
@@ -1737,7 +1738,7 @@ class FilesystemSkillTransactionStore {
     scope: ScopeName,
     namespace: string
   ): (() => void) | undefined {
-    mkdirSync(namespace, { recursive: true });
+    ensureSubstrateDir(namespace);
     const lockPath = join(namespace, SKILL_TRANSACTION_LOCK);
     const token = `${process.pid}:${randomUUID()}`;
     for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { atomicWriteJson } from "@gonk/utils/fs";
 import { isAbsolute, join, sep } from "node:path";
 
@@ -76,6 +76,46 @@ export function substrateDir(tier: ScopeName, tierHome: string, kind: string): s
   const bare = join(tierHome, kind);
   if (isDir(bare)) return bare;
   return next;
+}
+
+/** Create a directory gonk is about to write generated state into, and make
+ *  that state ignore itself in git.
+ *
+ *  `dir` is a path from {@link substrateDir} or any path under one (a database's
+ *  parent, a lock namespace). Every `.agents/<kind>` or legacy `.gonk/<kind>`
+ *  folder on the path whose `<kind>` is a generated kind
+ *  ({@link PROJECT_NEUTRAL_KINDS}) gets a `.gitignore` holding `*`, written
+ *  right after the folder is made, so it is the folder's first file. An
+ *  existing `.gitignore` is never overwritten.
+ *
+ *  A directory, project or persona home is often inside a repository; the
+ *  ignore file keeps `git status` clean there with no rule in the repository.
+ *  `.agents/` itself is not ignored, because repositories track authored files
+ *  in it (`index.md`, `skills/`). A bare legacy `<home>/<kind>` folder and any
+ *  folder whose name is not a generated kind are never marked: they can be
+ *  authored content. Returns `dir`. */
+export function ensureSubstrateDir(dir: string, options: { mode?: number } = {}): string {
+  mkdirSync(dir, { recursive: true, ...(options.mode !== undefined ? { mode: options.mode } : {}) });
+  const segs = dir.split(sep);
+  for (let i = 0; i + 1 < segs.length; i++) {
+    if (!SUBSTRATE_NAMESPACES.has(segs[i]!) || !GENERATED_KINDS.has(segs[i + 1]!)) continue;
+    writeSelfIgnore(segs.slice(0, i + 2).join(sep));
+  }
+  return dir;
+}
+
+const SUBSTRATE_NAMESPACES: ReadonlySet<string> = new Set([SUBSTRATE_NS, LEGACY_SUBSTRATE_NS]);
+const GENERATED_KINDS: ReadonlySet<string> = new Set(PROJECT_NEUTRAL_KINDS);
+
+/** The file that makes a generated folder ignore itself (and this file). */
+export const SUBSTRATE_GITIGNORE = ".gitignore";
+
+function writeSelfIgnore(folder: string): void {
+  try {
+    writeFileSync(join(folder, SUBSTRATE_GITIGNORE), "*\n", { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
 }
 
 // =============================================================================
