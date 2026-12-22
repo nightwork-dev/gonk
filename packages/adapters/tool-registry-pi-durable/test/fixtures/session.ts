@@ -12,7 +12,12 @@ import {
 import { AssistantEntry, createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 
-import { toDurableExtension, type DurableToolHost } from "../../dist/index.js";
+import type { DurableToolHost } from "../../src/index.js";
+
+// Node runs the built file. The types come from the source, so a typecheck needs no build.
+const { toDurableExtension } = (await import(
+  new URL("../../dist/index.js", import.meta.url).href
+)) as typeof import("../../src/index.js");
 
 const [, , database, toolName, mode] = process.argv as [string, string, string, string, string];
 const say = (line: string) => process.stdout.write(`${line}\n`);
