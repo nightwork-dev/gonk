@@ -61,6 +61,11 @@ export const CONTRACTS_MANIFEST = [
     subpath: "./contracts",
     file: "packages/core/context/src/contracts.ts",
   },
+  {
+    pkg: "@gonk/extension-spec",
+    subpath: "./plugin",
+    file: "packages/framework/extension-spec/src/plugin.ts",
+  },
 ];
 
 function toPosix(path) {

@@ -1,163 +1,191 @@
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import type { ExtensionSpec } from "@gonk/extension-spec";
+import {
+  assertValidPluginId,
+  finalizeMaterialization,
+  materializePluginSkills,
+  pluginPath,
+  PluginWriteBuffer,
+  readMaterializationManifest,
+  readPreviousWrittenPaths,
+  shellQuote,
+  unmaterializeWithSidecar,
+  type SweepOwnership,
+} from "@gonk/extension-spec/node";
+import type {
+  MaterializationDiagnostic,
+  PluginAuthor,
+  PluginSkillSource,
+  PluginSpec,
+  PortableHookBinding,
+} from "@gonk/extension-spec/plugin";
 import { safeJoin } from "@gonk/utils/path";
 
+import { defaultCodexHookPlacement, resolveCodexHookBinding } from "./placement.ts";
 import type {
+  CodexHookPlacement,
   CodexHookPlacementAuthorization,
   CodexHookPlacementInput,
+  CodexHooksFile,
   CodexPluginInterface,
   CodexPluginManifest,
   CodexSkill,
   MaterializationManifest,
   MaterializeCodexOptions,
+  McpServerEntry,
   SkillPlacementPolicy,
 } from "./types.ts";
-import { defaultCodexHookPlacement } from "./placement.ts";
-import { renderStandaloneCodexHookPolicy } from "./run-hook.ts";
 
 const MANIFEST_DIR = ".codex-plugin";
 const MANIFEST_FILE = "plugin.json";
 const SKILLS_DIR = "skills";
-const SKILL_FILE = "SKILL.md";
 const MCP_FILE = ".mcp.json";
-const MATERIALIZE_MANIFEST_FILE = ".gonk-materialize.json";
 const HOOKS_DIR = "hooks";
 const HOOKS_FILE = "hooks.json";
-const HOOK_RUNNER_FILE = "gonk-codex-hook.mjs";
-const HOOK_POLICY_FILE = "gonk-codex-hook-policy.mjs";
-const HOOK_SPEC_FILE = join("dist", "hook-spec.cjs");
+const LEGACY_HOOK_LAUNCHER_FILE = "gonk-codex-hook.mjs";
 
-/** Materialize an `ExtensionSpec` into a Codex plugin tree.
+const UNSAFE_RUNNER_PATH_RE = /["`$\\\r\n]/;
+
+const DEFAULT_HOOK_RUNNER_CANDIDATES = [
+  "dist/hook-runner.mjs",
+  "dist/hook-runner.js",
+] as const;
+
+const LEGACY_HOOK_SPEC_CANDIDATES = [
+  "dist/hook-spec.mjs",
+  "dist/hook-spec.js",
+  "dist/hook-spec.cjs",
+] as const;
+
+const OWNERSHIP: SweepOwnership = {
+  ownedDirs: new Set([MANIFEST_DIR, SKILLS_DIR, HOOKS_DIR]),
+  ownedRootFiles: new Set([MCP_FILE]),
+};
+
+/** Materialize an `ExtensionSpec` or declarative `PluginSpec` into a Codex
+ *  plugin tree.
  *
- *  Idempotent: re-running with the same spec produces the same files. Files
- *  previously written by this materializer that the new spec no longer needs
- *  are removed via the `.gonk-materialize.json` sidecar. */
+ *  Idempotent and staged: all manifests, hooks, and skills are validated and
+ *  buffered in memory before touching disk, so a validation error never leaves
+ *  a partially updated plugin tree. */
 export function materializeCodexPlugin(opts: MaterializeCodexOptions): MaterializationManifest {
   const pluginRoot = resolve(opts.outDir);
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(opts.spec.id)) {
-    throw new Error(`Invalid ExtensionSpec id for Codex materialization: ${opts.spec.id}`);
-  }
-  const packageName = opts.packageName ?? opts.spec.id;
-  const version = opts.version ?? "0.0.0";
+  assertValidPluginId(opts.spec.id, "ExtensionSpec");
+
+  const pluginSpec = isPluginSpec(opts.spec) ? opts.spec : undefined;
+  const packageName = opts.packageName ?? pluginSpec?.name ?? opts.spec.id;
+  const version = opts.version ?? pluginSpec?.version ?? "0.0.0";
   const mcpServerKey = opts.mcpServerKey ?? `gonk-${opts.spec.id}`;
 
-  mkdirSync(pluginRoot, { recursive: true });
+  const skillSources = normalizeSkills(
+    opts.skills ??
+      (pluginSpec?.skills
+        ? pluginSpec.skills
+        : buildDefaultSkills(opts.spec as ExtensionSpec, opts.skillPlacement)),
+  );
+  const mcpServers = buildMcpServersPayload(opts, pluginSpec, mcpServerKey);
+  const { hooks, hasHooks, legacyLauncherSource } = buildHooksFile(opts, pluginRoot);
 
-  const previous = readPreviousManifest(pluginRoot);
-  const targets = new WriteBuffer(pluginRoot);
+  const previous = readPreviousWrittenPaths(pluginRoot);
+  const buffer = new PluginWriteBuffer(pluginRoot);
 
-  const skills = opts.skills ?? buildDefaultSkills(opts.spec, opts.skillPlacement);
-  const hooks = buildHooksFile(opts);
   const manifest = buildPluginManifest({
     opts,
+    pluginSpec,
     packageName,
     version,
-    hasSkills: skills.length > 0,
-    hasMcp: Boolean(opts.mcpServerEntry),
-    hasHooks: Object.keys(hooks.hooks).length > 0,
+    hasSkills: skillSources.length > 0,
+    hasMcp: mcpServers !== undefined,
+    hasHooks,
   });
-  targets.write(join(MANIFEST_DIR, MANIFEST_FILE), `${JSON.stringify(manifest, null, 2)}\n`);
+  buffer.writeJson(join(MANIFEST_DIR, MANIFEST_FILE), manifest);
 
-  if (opts.mcpServerEntry) {
-    const payload = { mcpServers: { [mcpServerKey]: opts.mcpServerEntry } };
-    targets.write(MCP_FILE, `${JSON.stringify(payload, null, 2)}\n`);
+  if (mcpServers) {
+    buffer.writeJson(MCP_FILE, { mcpServers });
   }
-  if (Object.keys(hooks.hooks).length > 0) {
-    if (!existsFile(join(pluginRoot, HOOK_SPEC_FILE))) {
-      throw new Error(
-        `Codex hooks require ${HOOK_SPEC_FILE} to exist before materialization`,
-      );
+  if (hasHooks) {
+    buffer.writeJson(join(HOOKS_DIR, HOOKS_FILE), hooks);
+    if (legacyLauncherSource !== undefined) {
+      buffer.writeText(join(HOOKS_DIR, LEGACY_HOOK_LAUNCHER_FILE), legacyLauncherSource);
     }
-    targets.write(join(HOOKS_DIR, HOOKS_FILE), `${JSON.stringify(hooks, null, 2)}\n`);
-    targets.write(join(HOOKS_DIR, HOOK_POLICY_FILE), renderStandaloneCodexHookPolicy());
-    targets.write(join(HOOKS_DIR, HOOK_RUNNER_FILE), renderHookRunner());
   }
 
-  for (const skill of skills.sort((a, b) => a.name.localeCompare(b.name))) {
-    targets.write(join(SKILLS_DIR, skill.name, SKILL_FILE), renderSkill(skill));
+  if (skillSources.length > 0) {
+    materializePluginSkills(buffer, skillSources, SKILLS_DIR);
   }
 
-  const written = targets.relativePaths();
-  const materializeManifest: MaterializationManifest = {
+  return finalizeMaterialization({
     pluginRoot,
     specId: opts.spec.id,
     packageName,
-    written: [...written, MATERIALIZE_MANIFEST_FILE].sort(),
-    manifestPath: MATERIALIZE_MANIFEST_FILE,
-  };
-  targets.write(MATERIALIZE_MANIFEST_FILE, `${JSON.stringify(materializeManifest, null, 2)}\n`);
-
-  sweepObsolete({
-    pluginRoot,
+    buffer,
     previous,
-    current: new Set(targets.relativePaths()),
+    ownership: OWNERSHIP,
   });
-
-  return materializeManifest;
 }
 
 /** Remove every file this materializer previously wrote. Leaves unrelated files
  *  inside the plugin root alone. */
 export function unmaterializeCodexPlugin(opts: { outDir: string }): { removed: string[] } {
-  const pluginRoot = resolve(opts.outDir);
-  const previous = readPreviousManifest(pluginRoot);
-  const removed: string[] = [];
+  return unmaterializeWithSidecar({
+    outDir: opts.outDir,
+    ownership: OWNERSHIP,
+  });
+}
 
-  for (const rel of [...previous].sort()) {
-    if (rel === MATERIALIZE_MANIFEST_FILE) continue;
-    let abs: string;
-    try {
-      abs = safeJoin(pluginRoot, rel);
-    } catch {
-      continue;
-    }
-    try {
-      rmSync(abs);
-      removed.push(rel);
-    } catch {
-      // Already gone.
-    }
-  }
+export { pluginPath, readMaterializationManifest };
 
-  try {
-    rmSync(join(pluginRoot, MATERIALIZE_MANIFEST_FILE));
-  } catch {
-    // Best-effort.
-  }
+// =============================================================================
+// Builders
+// =============================================================================
 
-  for (const dir of OWNED_DIRS) {
-    pruneIfEmpty(join(pluginRoot, dir));
-  }
-  return { removed };
+function isPluginSpec(spec: ExtensionSpec | PluginSpec): spec is PluginSpec {
+  return (
+    Array.isArray(spec.hooks) ||
+    "name" in spec ||
+    "disabled" in spec ||
+    "mcpServers" in spec ||
+    "skills" in spec ||
+    "rules" in spec ||
+    "author" in spec ||
+    "homepage" in spec ||
+    "repository" in spec ||
+    "version" in spec
+  );
 }
 
 function buildPluginManifest(args: {
   opts: MaterializeCodexOptions;
+  pluginSpec: PluginSpec | undefined;
   packageName: string;
   version: string;
   hasSkills: boolean;
   hasMcp: boolean;
   hasHooks: boolean;
 }): CodexPluginManifest {
-  const { opts } = args;
-  const iface = buildInterface(opts);
+  const { opts, pluginSpec } = args;
+  const iface = buildInterface(opts, args.hasMcp);
+  const author = opts.manifest?.author ?? normalizeAuthor(opts.author ?? pluginSpec?.author);
+  const repository =
+    opts.manifest?.repository ??
+    (typeof pluginSpec?.repository === "string"
+      ? pluginSpec.repository
+      : pluginSpec?.repository?.url);
+  const homepage = opts.manifest?.homepage ?? pluginSpec?.homepage;
+
   const manifest: CodexPluginManifest = {
     name: packageNameToManifestName(args.packageName),
     version: args.version,
     description: opts.spec.description,
-    author: { name: "Nightwork" },
     license: "Apache-2.0",
     interface: iface,
+    ...(homepage !== undefined ? { homepage } : {}),
+    ...(repository !== undefined ? { repository } : {}),
     ...opts.manifest,
+    ...(author !== undefined ? { author } : {}),
   };
   if (args.hasSkills) manifest.skills = `./${SKILLS_DIR}/`;
   if (args.hasMcp) manifest.mcpServers = `./${MCP_FILE}`;
@@ -165,25 +193,237 @@ function buildPluginManifest(args: {
   return manifest;
 }
 
-function buildHooksFile(opts: MaterializeCodexOptions): import("./types.ts").CodexHooksFile {
-  const policy = opts.hookPlacement ?? defaultCodexHookPlacement;
-  const dispatchBinary =
-    opts.hookDispatchBinary ?? 'node "$PLUGIN_ROOT/hooks/gonk-codex-hook.mjs"';
-  if (!dispatchBinary.includes("$PLUGIN_ROOT")) {
+function normalizeAuthor(
+  author: string | PluginAuthor | undefined,
+): CodexPluginManifest["author"] {
+  if (author === undefined) return undefined;
+  if (typeof author === "string") return { name: author };
+  return {
+    name: author.name,
+    ...(author.email !== undefined ? { email: author.email } : {}),
+    ...(author.url !== undefined ? { url: author.url } : {}),
+  };
+}
+
+function buildMcpServersPayload(
+  opts: MaterializeCodexOptions,
+  pluginSpec: PluginSpec | undefined,
+  mcpServerKey: string,
+): Record<string, Record<string, unknown>> | undefined {
+  const combined: Record<string, McpServerEntry> = {
+    ...(pluginSpec?.mcpServers ?? {}),
+    ...(opts.mcpServerEntry ? { [mcpServerKey]: opts.mcpServerEntry } : {}),
+  };
+  const keys = Object.keys(combined).sort();
+  if (keys.length === 0) return undefined;
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const key of keys) {
+    out[key] = serializeMcpEntry(combined[key]!);
+  }
+  return out;
+}
+
+function serializeMcpEntry(entry: McpServerEntry): Record<string, unknown> {
+  const isHttp = entry.transport === "http" || entry.type === "http" || entry.url !== undefined;
+  if (isHttp) {
+    const bearer = entry.bearer_token_env_var ?? entry.bearerTokenEnvVar;
+    return dropUndefined({
+      ...(entry.type ? { type: entry.type } : {}),
+      url: entry.url,
+      ...(bearer !== undefined ? { bearer_token_env_var: bearer } : {}),
+      ...(entry.headers && Object.keys(entry.headers).length > 0
+        ? { headers: { ...entry.headers } }
+        : {}),
+    });
+  }
+  return dropUndefined({
+    ...(entry.type ? { type: entry.type } : {}),
+    command: entry.command,
+    ...(entry.args !== undefined ? { args: [...entry.args] } : {}),
+    ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
+    ...(entry.env !== undefined ? { env: { ...entry.env } } : {}),
+  });
+}
+
+function mapPortableBindingToCodex(
+  binding: PortableHookBinding,
+  specId: string,
+  dispatchBinary: string,
+  diagnostics: MaterializationDiagnostic[],
+): CodexHookPlacement | undefined {
+  const resolved = resolveCodexHookBinding(binding);
+  diagnostics.push(...resolved.diagnostics);
+  if (!resolved.hostEvent) return undefined;
+
+  const codexEvent = resolved.hostEvent;
+  if (binding.authority === "boundary-context") {
+    const auth: CodexHookPlacementAuthorization = {
+      kind: "boundary-context",
+      event: "SessionStart",
+    };
+    return {
+      ...auth,
+      matcher: binding.matcher ?? "startup|resume|clear|compact|fork",
+      command: buildHookDispatchCommand({
+        dispatchBinary,
+        specId,
+        specEvent: binding.event,
+        placement: auth,
+        ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
+      }),
+    };
+  }
+
+  if (binding.authority === "action-context") {
+    const auth = {
+      kind: "action-context",
+      event: codexEvent as "PreToolUse" | "PostToolUse" | "UserPromptSubmit",
+    } as const;
+    return {
+      ...auth,
+      ...(binding.matcher !== undefined ? { matcher: binding.matcher } : {}),
+      command: buildHookDispatchCommand({
+        dispatchBinary,
+        specId,
+        specEvent: binding.event,
+        placement: auth,
+        ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
+      }),
+    };
+  }
+
+  const auth: CodexHookPlacementAuthorization = { kind: "side-effect", event: codexEvent };
+  return {
+    ...auth,
+    ...(binding.matcher !== undefined ? { matcher: binding.matcher } : {}),
+    command: buildHookDispatchCommand({
+      dispatchBinary,
+      specId,
+      specEvent: binding.event,
+      placement: auth,
+      ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
+    }),
+  };
+}
+
+function buildHooksFile(
+  opts: MaterializeCodexOptions,
+  pluginRoot: string,
+): { hooks: CodexHooksFile; hasHooks: boolean; legacyLauncherSource?: string } {
+  if (opts.hookDispatchBinary !== undefined && !opts.hookDispatchBinary.includes("$PLUGIN_ROOT")) {
     throw new Error("Codex hook dispatch commands must be anchored through $PLUGIN_ROOT");
   }
-  const grouped: import("./types.ts").CodexHooksFile["hooks"] = {};
-  for (const specEvent of Object.keys(opts.spec.hooks ?? {}).sort()) {
+
+  // Declarative PluginSpec path (`hooks: PortableHookBinding[]`)
+  if (Array.isArray(opts.spec.hooks)) {
+    const bindings = [...opts.spec.hooks].sort((a, b) => {
+      const ev = a.event.localeCompare(b.event);
+      if (ev !== 0) return ev;
+      const auth = a.authority.localeCompare(b.authority);
+      if (auth !== 0) return auth;
+      return (a.matcher ?? "").localeCompare(b.matcher ?? "");
+    });
+    const diagnostics: MaterializationDiagnostic[] = [];
+    const preliminaryBinary =
+      opts.hookDispatchBinary ?? 'node "$PLUGIN_ROOT/dist/hook-runner.mjs"';
+    const mappedBindings: PortableHookBinding[] = [];
+    for (const binding of bindings) {
+      const probe = mapPortableBindingToCodex(binding, opts.spec.id, preliminaryBinary, diagnostics);
+      if (probe) mappedBindings.push(binding);
+    }
+
+    for (const d of diagnostics) {
+      opts.onDiagnostic?.(d);
+    }
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    // Never silently drop enforcing hook policies unless the caller explicitly
+    // opted out with `strict: false` AND registered a diagnostic handler.
+    if (errors.length > 0 && !(opts.strict === false && opts.onDiagnostic !== undefined)) {
+      throw new Error(
+        `Codex materialization refused to silently drop enforcing hook binding(s) for '${opts.spec.id}':\n${errors.map((e) => `- [${e.code}] ${e.message}`).join("\n")}`,
+      );
+    }
+    if (opts.strict === true && diagnostics.length > 0) {
+      throw new Error(
+        `Codex materialization failed in strict mode for '${opts.spec.id}':\n${diagnostics.map((d) => `- [${d.code}] ${d.message}`).join("\n")}`,
+      );
+    }
+
+    if (mappedBindings.length === 0) {
+      return { hooks: { hooks: {} }, hasHooks: false };
+    }
+
+    const { dispatchBinary, legacyLauncherSource } = resolveHookDispatch(opts, pluginRoot);
+    const grouped: CodexHooksFile["hooks"] = {};
+    for (const binding of mappedBindings) {
+      const placement = mapPortableBindingToCodex(binding, opts.spec.id, dispatchBinary, []);
+      if (!placement) continue;
+      const entries = (grouped[placement.event] ??= []);
+      entries.push({
+        ...(placement.matcher !== undefined ? { matcher: placement.matcher } : {}),
+        hooks: [placement.command],
+      });
+    }
+    const hooks: CodexHooksFile["hooks"] = {};
+    for (const event of Object.keys(grouped).sort() as Array<keyof typeof grouped>) {
+      const entries = grouped[event];
+      if (entries) hooks[event] = entries;
+    }
+    return {
+      hooks: { hooks },
+      hasHooks: Object.keys(hooks).length > 0,
+      ...(legacyLauncherSource !== undefined ? { legacyLauncherSource } : {}),
+    };
+  }
+
+  // Legacy ExtensionSpec path (`hooks: Record<string, HookHandler>`)
+  const policy = opts.hookPlacement ?? defaultCodexHookPlacement;
+  const specEvents = Object.keys(opts.spec.hooks ?? {}).sort();
+  if (specEvents.length === 0) {
+    return { hooks: { hooks: {} }, hasHooks: false };
+  }
+
+  const preliminaryBinary =
+    opts.hookDispatchBinary ?? 'node "$PLUGIN_ROOT/dist/hook-runner.mjs"';
+
+  let anyPlacement = false;
+  for (const specEvent of specEvents) {
+    const placements = policy({
+      specEvent,
+      specId: opts.spec.id,
+      dispatchBinary: preliminaryBinary,
+      dispatchCommand: (placement) =>
+        buildHookDispatchCommand({
+          dispatchBinary: preliminaryBinary,
+          specId: opts.spec.id,
+          specEvent,
+          placement,
+        }),
+    });
+    if (placements.length > 0) {
+      anyPlacement = true;
+      break;
+    }
+  }
+
+  if (!anyPlacement) {
+    return { hooks: { hooks: {} }, hasHooks: false };
+  }
+
+  const { dispatchBinary, legacyLauncherSource } = resolveHookDispatch(opts, pluginRoot);
+  const grouped: CodexHooksFile["hooks"] = {};
+  for (const specEvent of specEvents) {
     const placementInput: CodexHookPlacementInput = {
       specEvent,
       specId: opts.spec.id,
       dispatchBinary,
-      dispatchCommand: (placement) => buildHookDispatchCommand({
-        dispatchBinary,
-        specId: opts.spec.id,
-        specEvent,
-        placement,
-      }),
+      dispatchCommand: (placement) =>
+        buildHookDispatchCommand({
+          dispatchBinary,
+          specId: opts.spec.id,
+          specEvent,
+          placement,
+        }),
     };
     for (const placement of policy(placementInput)) {
       const entries = (grouped[placement.event] ??= []);
@@ -193,12 +433,92 @@ function buildHooksFile(opts: MaterializeCodexOptions): import("./types.ts").Cod
       });
     }
   }
-  const hooks: import("./types.ts").CodexHooksFile["hooks"] = {};
+
+  const hooks: CodexHooksFile["hooks"] = {};
   for (const event of Object.keys(grouped).sort() as Array<keyof typeof grouped>) {
     const entries = grouped[event];
     if (entries) hooks[event] = entries;
   }
-  return { hooks };
+  return {
+    hooks: { hooks },
+    hasHooks: Object.keys(hooks).length > 0,
+    ...(legacyLauncherSource !== undefined ? { legacyLauncherSource } : {}),
+  };
+}
+
+function resolveHookDispatch(
+  opts: MaterializeCodexOptions,
+  pluginRoot: string,
+): { dispatchBinary: string; legacyLauncherSource?: string } {
+  if (opts.hookDispatchBinary !== undefined) {
+    if (!opts.hookDispatchBinary.includes("$PLUGIN_ROOT")) {
+      throw new Error("Codex hook dispatch commands must be anchored through $PLUGIN_ROOT");
+    }
+    const hasArtifact =
+      DEFAULT_HOOK_RUNNER_CANDIDATES.some((rel) => existsFile(join(pluginRoot, rel))) ||
+      LEGACY_HOOK_SPEC_CANDIDATES.some((rel) => existsFile(join(pluginRoot, rel))) ||
+      (opts.hookRunnerPath !== undefined &&
+        existsFile(safeJoin(pluginRoot, validateHookRunnerRel(opts.hookRunnerPath))));
+    if (!hasArtifact) {
+      throw new Error(
+        "Codex hooks require dist/hook-runner.mjs (or dist/hook-spec.{mjs,js,cjs}) to exist before materialization",
+      );
+    }
+    return { dispatchBinary: opts.hookDispatchBinary };
+  }
+
+  if (opts.hookRunnerPath !== undefined) {
+    const cleanRel = validateHookRunnerRel(opts.hookRunnerPath);
+    const abs = safeJoin(pluginRoot, cleanRel);
+    if (!existsFile(abs)) {
+      throw new Error(`Codex hooks require ${cleanRel} to exist before materialization`);
+    }
+    return { dispatchBinary: `node "$PLUGIN_ROOT/${cleanRel}"` };
+  }
+
+  for (const rel of DEFAULT_HOOK_RUNNER_CANDIDATES) {
+    if (existsFile(join(pluginRoot, rel))) {
+      return { dispatchBinary: `node "$PLUGIN_ROOT/${rel}"` };
+    }
+  }
+
+  // Backward-compatible fallback for existing plugins (such as codex-comms)
+  // that ship `dist/hook-spec.{mjs,js,cjs}` rather than `dist/hook-runner.mjs`:
+  // emit the pre-bundled TypeScript standalone launcher (zero fn.toString()).
+  if (LEGACY_HOOK_SPEC_CANDIDATES.some((rel) => existsFile(join(pluginRoot, rel)))) {
+    return {
+      dispatchBinary: `node "$PLUGIN_ROOT/${HOOKS_DIR}/${LEGACY_HOOK_LAUNCHER_FILE}"`,
+      legacyLauncherSource: loadStandaloneHookRunnerBundle(),
+    };
+  }
+
+  throw new Error(
+    "Codex hooks require dist/hook-runner.mjs (or legacy dist/hook-spec.{mjs,js,cjs}) to exist before materialization",
+  );
+}
+
+function loadStandaloneHookRunnerBundle(): string {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, "standalone-hook-runner.js"),
+    join(here, "..", "dist", "standalone-hook-runner.js"),
+  ];
+  for (const candidate of candidates) {
+    if (existsFile(candidate)) {
+      return readFileSync(candidate, "utf8");
+    }
+  }
+  throw new Error(
+    "Missing pre-bundled standalone-hook-runner.js in @gonk/extension-spec-codex/dist; run `pnpm build` first or bundle dist/hook-runner.mjs in the plugin.",
+  );
+}
+
+function validateHookRunnerRel(p: string): string {
+  const cleanRel = p.replace(/^\.\//, "");
+  if (!cleanRel || UNSAFE_RUNNER_PATH_RE.test(cleanRel)) {
+    throw new Error(`Invalid Codex hookRunnerPath '${p}': contains disallowed shell characters`);
+  }
+  return cleanRel;
 }
 
 function buildHookDispatchCommand(args: {
@@ -206,6 +526,7 @@ function buildHookDispatchCommand(args: {
   specId: string;
   specEvent: string;
   placement: CodexHookPlacementAuthorization;
+  timeout?: number;
 }): import("./types.ts").CodexHookCommand {
   return {
     type: "command",
@@ -216,12 +537,8 @@ function buildHookDispatchCommand(args: {
       shellQuote(args.placement.kind),
       shellQuote(args.placement.event),
     ].join(" "),
-    timeout: 5,
+    timeout: args.timeout ?? 5,
   };
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function existsFile(path: string): boolean {
@@ -232,73 +549,39 @@ function existsFile(path: string): boolean {
   }
 }
 
-function renderHookRunner(): string {
-  return `#!/usr/bin/env node
-import { dispatchCodexHook } from "./gonk-codex-hook-policy.mjs";
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
-const specId = process.argv[2];
-const specEvent = process.argv[3];
-const placementKind = process.argv[4];
-const codexEvent = process.argv[5];
-const root = process.env.PLUGIN_ROOT
-  || process.env.CLAUDE_PLUGIN_ROOT
-  || dirname(dirname(fileURLToPath(import.meta.url)));
-
-async function readStdin() {
-  if (process.stdin.isTTY) return "";
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-async function main() {
-  if (!specId || !specEvent || !placementKind || !codexEvent || !root) {
-    return process.stdout.write("{}");
-  }
-  let payload = {};
-  try {
-    const raw = await readStdin();
-    if (raw.trim()) payload = JSON.parse(raw);
-  } catch {}
-  try {
-    const output = await dispatchCodexHook({
-      root,
-      specId,
-      specEvent,
-      placement: { kind: placementKind, event: codexEvent },
-      payload,
-    });
-    process.stdout.write(JSON.stringify(output));
-  } catch (error) {
-    process.stderr.write(\`[gonk-codex-hook] \${error instanceof Error ? error.stack : String(error)}\\n\`);
-    process.stdout.write("{}");
-  }
-}
-
-void main();
-`;
-}
-
-function buildInterface(opts: MaterializeCodexOptions): CodexPluginInterface {
-  const category = opts.spec.category ?? "Productivity";
+function buildInterface(opts: MaterializeCodexOptions, hasMcp: boolean): CodexPluginInterface {
+  const legacySpec = !isPluginSpec(opts.spec) ? opts.spec : undefined;
+  const category = legacySpec?.category ?? "Productivity";
   const defaults: CodexPluginInterface = {
     displayName: toDisplayName(opts.spec.id),
     shortDescription: opts.spec.description,
     longDescription: opts.spec.description,
-    developerName: "Nightwork",
     category: toCategory(category),
-    defaultPrompt: opts.spec.command
-      ? [`Use gonk ${opts.spec.command.name} in Codex.`]
+    defaultPrompt: legacySpec?.command
+      ? [`Use gonk ${legacySpec.command.name} in Codex.`]
       : [`Use gonk ${opts.spec.id} in Codex.`],
     brandColor: "#4F7CAC",
   };
-  if (opts.mcpServerEntry) defaults.capabilities = ["Interactive"];
+  if (hasMcp) defaults.capabilities = ["Interactive"];
   return dropUndefined({ ...defaults, ...opts.interface });
 }
 
+function normalizeSkills(
+  skills: readonly (CodexSkill | PluginSkillSource)[],
+): PluginSkillSource[] {
+  return skills.map((skill) => {
+    if ("kind" in skill) return skill;
+    return {
+      kind: "inline",
+      name: skill.name,
+      description: skill.description,
+      body: skill.body,
+    };
+  });
+}
+
 function buildDefaultSkills(
-  spec: MaterializeCodexOptions["spec"],
+  spec: ExtensionSpec,
   placement?: SkillPlacementPolicy,
 ): CodexSkill[] {
   if (!spec.command) return [];
@@ -331,32 +614,6 @@ const defaultSkillPlacement: SkillPlacementPolicy = ({ spec, command, subcommand
   };
 };
 
-function renderSkill(skill: CodexSkill): string {
-  const frontmatter = [
-    "---",
-    `name: ${serializeFrontmatterValue(skill.name)}`,
-    `description: ${serializeFrontmatterValue(skill.description)}`,
-    "---",
-    "",
-  ].join("\n");
-  return `${frontmatter}${skill.body.replace(/\n+$/, "")}\n`;
-}
-
-function serializeFrontmatterValue(value: unknown): string {
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "number") return String(value);
-  const str = String(value);
-  return needsQuoting(str) ? JSON.stringify(str) : str;
-}
-
-function needsQuoting(s: string): boolean {
-  if (s.length === 0) return true;
-  if (/^[\s'"`]/.test(s) || /[\s]$/.test(s)) return true;
-  if (/^[!&*|>%@`#?]/.test(s)) return true;
-  if (/:\s/.test(s)) return true;
-  return false;
-}
-
 function packageNameToManifestName(packageName: string): string {
   return packageName.startsWith("@gonk/") ? packageName.slice("@gonk/".length) : packageName;
 }
@@ -377,108 +634,4 @@ function toCategory(category: string): string {
 
 function dropUndefined<T extends Record<string, unknown>>(input: T): T {
   return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as T;
-}
-
-function readPreviousManifest(pluginRoot: string): Set<string> {
-  try {
-    const sidecarPath = join(pluginRoot, MATERIALIZE_MANIFEST_FILE);
-    const stat = statSync(sidecarPath);
-    if (!stat.isFile()) return new Set();
-    const raw = readFileSync(sidecarPath, "utf8");
-    const parsed = JSON.parse(raw) as Partial<MaterializationManifest>;
-    if (!parsed.written || !Array.isArray(parsed.written)) return new Set();
-    return new Set(parsed.written.filter((p) => typeof p === "string"));
-  } catch {
-    return new Set();
-  }
-}
-
-function sweepObsolete(args: {
-  pluginRoot: string;
-  previous: Set<string>;
-  current: Set<string>;
-}): void {
-  for (const rel of args.previous) {
-    if (args.current.has(rel)) continue;
-    if (rel === MATERIALIZE_MANIFEST_FILE) continue;
-    if (!isInsideOwnedDir(rel)) continue;
-    let abs: string;
-    try {
-      abs = safeJoin(args.pluginRoot, rel);
-    } catch {
-      continue;
-    }
-    try {
-      rmSync(abs);
-    } catch {
-      // Already gone.
-    }
-    pruneEmptyParents(args.pluginRoot, dirname(abs));
-  }
-}
-
-const OWNED_DIRS = new Set([MANIFEST_DIR, SKILLS_DIR, HOOKS_DIR]);
-const OWNED_ROOT_FILES = new Set([MCP_FILE]);
-
-function isInsideOwnedDir(rel: string): boolean {
-  const top = rel.split(sep)[0] ?? rel.split("/")[0] ?? "";
-  if (OWNED_DIRS.has(top)) return true;
-  return OWNED_ROOT_FILES.has(rel);
-}
-
-function pruneIfEmpty(dir: string): void {
-  try {
-    const entries = readdirSync(dir);
-    if (entries.length === 0) rmdirSync(dir);
-  } catch {
-    // Best-effort.
-  }
-}
-
-function pruneEmptyParents(pluginRoot: string, dir: string): void {
-  if (!dir.startsWith(pluginRoot) || dir === pluginRoot) return;
-  try {
-    const entries = readdirSync(dir);
-    if (entries.length === 0) {
-      rmdirSync(dir);
-      pruneEmptyParents(pluginRoot, dirname(dir));
-    }
-  } catch {
-    // Best-effort.
-  }
-}
-
-class WriteBuffer {
-  private readonly entries = new Map<string, string>();
-  constructor(private readonly pluginRoot: string) {}
-
-  write(relPath: string, content: string): void {
-    const abs = safeJoin(this.pluginRoot, relPath);
-    const normalized = relPath.split(sep).join("/");
-    this.entries.set(normalized, content);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content);
-  }
-
-  relativePaths(): string[] {
-    return [...this.entries.keys()].sort();
-  }
-}
-
-/** Read the manifest sidecar without re-materializing. Returns `null` if no
- *  prior manifest exists in `pluginRoot`. */
-export function readMaterializationManifest(pluginRoot: string): MaterializationManifest | null {
-  const sidecar = join(pluginRoot, MATERIALIZE_MANIFEST_FILE);
-  try {
-    const raw = readFileSync(sidecar, "utf8");
-    return JSON.parse(raw) as MaterializationManifest;
-  } catch {
-    return null;
-  }
-}
-
-/** Resolve a path inside the plugin root, useful for tests that want to read
- *  materialized output back. */
-export function pluginPath(pluginRoot: string, ...parts: string[]): string {
-  return safeJoin(resolve(pluginRoot), join(...parts));
 }

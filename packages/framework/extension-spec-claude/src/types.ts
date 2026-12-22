@@ -1,15 +1,30 @@
 import type { ExtensionSpec, SlashCommandSpec, SubcommandSpec } from "@gonk/extension-spec";
+import type {
+  MaterializationDiagnostic,
+  MaterializationManifest,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
+} from "@gonk/extension-spec/plugin";
+
+export type {
+  MaterializationDiagnostic,
+  MaterializationManifest,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
+};
 
 // =============================================================================
 // Materialization options + manifest
 // =============================================================================
 
-/** Input to `materializeClaudePlugin`. The spec is the same data shape that
- *  drives the Pi and CLI runtimes; this materializer translates it into
- *  Claude Code's filesystem-discovered plugin contract. */
+/** Input to `materializeClaudePlugin`. Accepts either a legacy `ExtensionSpec`
+ *  or a declarative `PluginSpec` (`@gonk/extension-spec/plugin`) and translates
+ *  it into Claude Code's filesystem-discovered plugin contract. */
 export interface MaterializeClaudeOptions {
-  /** The spec to materialize. Required. */
-  spec: ExtensionSpec;
+  /** The spec (`ExtensionSpec` or declarative `PluginSpec`) to materialize. Required. */
+  spec: ExtensionSpec | PluginSpec;
 
   /** Plugin root on disk. Required — the materializer writes inside this
    *  directory. Caller is responsible for choosing where (e.g.
@@ -33,71 +48,72 @@ export interface MaterializeClaudeOptions {
    *  the table in `placement.ts`. */
   hookPlacement?: HookPlacementPolicy;
 
+  /** Optional relative path to a plugin-bundled ESM hook runner inside `outDir`
+   *  (e.g. `"dist/hook-runner.mjs"`). Emits `node "${CLAUDE_PLUGIN_ROOT}/<path>"`
+   *  in `hooks/hooks.json` when `hookDispatchBinary` is omitted, removing any
+   *  runtime dependency on `gonk-claude-hook` being on `$PATH`. */
+  hookRunnerPath?: string;
+
   /** Optional shim binary the materializer references from `hooks/hooks.json`.
-   *  Default: `gonk-claude-hook` (resolved from $PATH at hook-fire time). */
+   *  Default: `gonk-claude-hook` (resolved from $PATH at hook-fire time), or
+   *  `node "${CLAUDE_PLUGIN_ROOT}/<hookRunnerPath>"` when `hookRunnerPath` is set. */
   hookDispatchBinary?: string;
 
-  /** Optional MCP server entry. When present the materializer writes an
-   *  `.mcp.json` next to `plugin.json` so Claude connects to a single
-   *  per-plugin stdio MCP server at session start.
-   *
-   *  Per-plugin model (matches Claude's plugin contract): the consuming
-   *  package (e.g. `@gonk/claude-memory`)
-   *  is responsible for producing its own bundled `dist/mcp-server.cjs`
-   *  via tsup. The materializer does NOT bundle source — it only writes
-   *  the `.mcp.json` entry that references whatever path the consumer
-   *  built.
-   *
-   *  Convention: write the literal string `${CLAUDE_PLUGIN_ROOT}` into
-   *  `args` (and `env`) verbatim — Claude expands it at connect time.
-   *  Example:
-   *  ```ts
-   *  mcpServerEntry: {
-   *    command: "node",
-   *    args: ["${CLAUDE_PLUGIN_ROOT}/dist/mcp-server.cjs"],
-   *  }
-   *  ```
-   *  The server is registered in `.mcp.json` under the spec's `id` so
-   *  each plugin owns exactly one MCP server keyed by plugin name. */
+  /** Optional canonical `skills/` sources (directories containing `SKILL.md`
+   *  and sibling resources, or inline skill definitions). When present, the
+   *  materializer writes `skills/<name>/...` and sets `skills: "./skills/"` in
+   *  `.claude-plugin/plugin.json`. */
+  skills?: readonly PluginSkillSource[];
+
+  /** Optional single per-plugin MCP server entry (stdio or Streamable HTTP).
+   *  Registered in `.mcp.json` under `spec.id`. */
   mcpServerEntry?: McpServerEntry;
+
+  /** Optional map of named MCP server entries (stdio and/or Streamable HTTP).
+   *  Merged into `.mcp.json` alongside `mcpServerEntry` if both are supplied. */
+  mcpServers?: Readonly<Record<string, McpServerEntry>>;
+
+  /** When `true`, throw on any materialization diagnostic. Dropped `enforcing`
+   *  bindings always throw unless `strict: false` is passed with `onDiagnostic`. */
+  strict?: boolean;
+
+  /** Optional diagnostic sink invoked whenever a portable hook binding cannot
+   *  be mapped onto Claude Code's native hook table. */
+  onDiagnostic?: (diagnostic: MaterializationDiagnostic) => void;
 }
 
-/** Shape of a single entry under `.mcp.json` → `mcpServers`. Subset of
- *  what Claude understands (stdio transport only — gonk plugins ship
- *  their server alongside the plugin, not over HTTP). */
-export interface McpServerEntry {
+/** Stdio MCP server entry for Claude `.mcp.json`. */
+export interface StdioClaudeMcpServerEntry {
+  readonly type?: "stdio";
+  readonly transport?: "stdio";
   /** Executable Claude spawns at session start (e.g. `"node"`). */
-  command: string;
+  readonly command: string;
   /** Arguments passed to `command`. Use the literal string
    *  `${CLAUDE_PLUGIN_ROOT}` to reference paths inside the plugin tree;
    *  Claude expands it at connect time. */
-  args?: string[];
+  readonly args?: readonly string[];
+  readonly cwd?: string;
   /** Environment variables set on the spawned server. Same
    *  `${CLAUDE_PLUGIN_ROOT}` expansion applies. */
-  env?: Record<string, string>;
+  readonly env?: Readonly<Record<string, string>>;
 }
 
-/** Returned by `materializeClaudePlugin`. Lists every file written, relative
- *  to `outDir`, plus the absolute pluginRoot. `gonk doctor` consumes this to
- *  diff "what's on disk" against "what the spec says should be on disk." */
-export interface MaterializationManifest {
-  /** Absolute path to the plugin root (matches `outDir`). */
-  pluginRoot: string;
-
-  /** Spec id this manifest was produced from. */
-  specId: string;
-
-  /** Package name recorded in plugin.json. */
-  packageName: string;
-
-  /** Files written, paths relative to `pluginRoot`, in deterministic order. */
-  written: string[];
-
-  /** Subset of `written` reserved for the manifest itself — useful for
-   *  callers (gonk doctor) that want to skip the self-describing artifact
-   *  during diffing. */
-  manifestPath: string;
+/** Streamable HTTP MCP server entry for Claude `.mcp.json`. */
+export interface HttpClaudeMcpServerEntry {
+  readonly type?: "http";
+  readonly transport?: "http";
+  readonly url: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Optional environment variable holding a bearer token. Materialized into
+   *  `headers.Authorization = "Bearer ${<var>}"` when no explicit
+   *  `Authorization` header is already provided. */
+  readonly bearerTokenEnvVar?: string;
 }
+
+/** Shape of a single entry under `.mcp.json` → `mcpServers` (stdio or
+ *  Streamable HTTP, compatible with `@gonk/extension-spec/plugin`'s
+ *  `McpServerEntry`). */
+export type McpServerEntry = StdioClaudeMcpServerEntry | HttpClaudeMcpServerEntry;
 
 // =============================================================================
 // Placement policies
@@ -105,7 +121,9 @@ export interface MaterializationManifest {
 
 /** Result of placing a slash-command verb (or the bare command) into a Claude
  *  commands/*.md file. Returning `"drop"` skips materialization. */
-export type CommandPlacementResult = { filename: string; body: string; frontmatter?: CommandFrontmatter } | "drop";
+export type CommandPlacementResult =
+  | { filename: string; body: string; frontmatter?: CommandFrontmatter }
+  | "drop";
 
 /** Input shape for the command placement function. `verb` is `null` for the
  *  bare `/<name>` invocation (no subcommand). */
@@ -135,13 +153,15 @@ export interface CommandFrontmatter {
 // Hook placement
 // =============================================================================
 
-/** Spec-side hook event names recognized by the default hook placement.
- *  Mirrors what `extension-spec-pi/runtime.ts` wires through `pi.on(...)`. */
+/** Spec-side hook event names recognized by the default hook placement. */
 export type SpecHookEvent =
   | "session_start"
   | "session_end"
   | "turn_complete"
   | "before_provider_request"
+  | "user_prompt_submit"
+  | "before_tool"
+  | "after_tool"
   | "tool_complete";
 
 /** Claude hook event names. See

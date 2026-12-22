@@ -1,6 +1,20 @@
-import type { ExtensionSpec } from "@gonk/extension-spec";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import type { ExtensionSpec } from "@gonk/extension-spec";
+import {
+  DEFAULT_MAX_HOOK_CONTEXT_CHARS,
+  joinAndCapContext,
+  readStdinJson,
+  withSuppressedHandlerStdout,
+} from "@gonk/extension-spec/node";
+import type {
+  PluginHookRuntime,
+  PortableHookContext,
+  PortableHookEvent,
+  PortableToolCall,
+} from "@gonk/extension-spec/plugin";
 
 import type {
   CodexActionContextEvent,
@@ -50,7 +64,7 @@ export type CodexHookOutput =
   | Record<string, never>;
 
 /** Existing exported cap, applied to every context-producing Codex hook. */
-export const MAX_BOUNDARY_CONTEXT_CHARS = 16_384;
+export const MAX_BOUNDARY_CONTEXT_CHARS = DEFAULT_MAX_HOOK_CONTEXT_CHARS;
 
 const CODEX_HOOK_EVENTS: readonly CodexHookEvent[] = [
   "SessionStart",
@@ -67,6 +81,36 @@ const CODEX_HOOK_EVENTS: readonly CodexHookEvent[] = [
   "Interrupt",
 ];
 
+const HOOK_SPEC_CANDIDATES = [
+  join("dist", "hook-spec.mjs"),
+  join("dist", "hook-spec.js"),
+  join("dist", "hook-spec.cjs"),
+] as const;
+
+/** Resolve a Codex plugin's bundled hook spec module.
+ *
+ *  Prefers ESM (`dist/hook-spec.mjs`, then `dist/hook-spec.js`) before falling
+ *  back to legacy CommonJS (`dist/hook-spec.cjs`), so ESM plugins no longer
+ *  need CJS trampolines. */
+export function resolveCodexHookSpecPath(root: string): string {
+  for (const rel of HOOK_SPEC_CANDIDATES) {
+    const candidate = join(root, rel);
+    if (existsSync(candidate)) return candidate;
+  }
+  return join(root, HOOK_SPEC_CANDIDATES[0]);
+}
+
+function isPluginHookRuntime(value: unknown): value is PluginHookRuntime {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    "id" in (value as object) &&
+    "handlers" in (value as object) &&
+    typeof (value as { handlers?: unknown }).handlers === "object" &&
+    (value as { handlers?: unknown }).handlers !== null
+  );
+}
+
 /** Dispatch the materialized placement carried as command arguments. The
  *  payload can confirm the Codex event, but cannot grant context authority. */
 export async function dispatchCodexHook(opts: {
@@ -78,63 +122,88 @@ export async function dispatchCodexHook(opts: {
 }): Promise<CodexHookOutput> {
   if (!isValidCodexHookPlacement(opts.placement)) return {};
   return withSuppressedHandlerStdout(async () => {
-    const specPath = join(opts.root, "dist", "hook-spec.cjs");
+    const specPath = resolveCodexHookSpecPath(opts.root);
     const mod = (await import(pathToFileURL(specPath).href)) as Record<string, unknown>;
     let exported: unknown = mod.default ?? mod;
     if (exported && typeof exported === "object" && "default" in exported) {
       exported = (exported as { default: unknown }).default;
     }
-    const spec = typeof exported === "function" ? (exported as () => unknown)() : exported;
+    const spec = typeof exported === "function" ? await (exported as () => unknown)() : exported;
     if (!spec || typeof spec !== "object" || !("id" in spec)) {
-      throw new Error(`${specPath} did not yield an ExtensionSpec`);
+      throw new Error(`${specPath} did not yield an ExtensionSpec or PluginHookRuntime`);
     }
-    if (spec.id !== opts.specId) {
+    if ((spec as { id: unknown }).id !== opts.specId) {
       throw new Error(`${specPath} id does not match the materialized hook command`);
     }
-    return runCodexHook(spec as ExtensionSpec, opts);
+    return runCodexHook(spec as ExtensionSpec | PluginHookRuntime, opts);
   });
 }
 
-/** Render the exact runtime policy into a plugin-local module so an installed
- *  plugin does not depend on this package being present in Codex's runtime. */
-export function renderStandaloneCodexHookPolicy(): string {
-  return [
-    'import { join } from "node:path";',
-    'import { pathToFileURL } from "node:url";',
-    `const MAX_BOUNDARY_CONTEXT_CHARS = ${MAX_BOUNDARY_CONTEXT_CHARS};`,
-    `const CODEX_HOOK_EVENTS = ${JSON.stringify(CODEX_HOOK_EVENTS)};`,
-    isSessionStartSource.toString(),
-    isActionContextEvent.toString(),
-    isValidCodexHookPlacement.toString(),
-    buildContextOutput.toString(),
-    withSuppressedHandlerStdout.toString(),
-    runCodexHook.toString(),
-    `async function dispatchCodexHook(opts) {
-  if (!isValidCodexHookPlacement(opts.placement)) return {};
-  return withSuppressedHandlerStdout(async () => {
-    const specPath = join(opts.root, "dist", "hook-spec.cjs");
-    const mod = await import(pathToFileURL(specPath).href);
-    let exported = mod.default ?? mod;
-    if (exported && typeof exported === "object" && "default" in exported) exported = exported.default;
-    const spec = typeof exported === "function" ? exported() : exported;
-    if (!spec || typeof spec !== "object" || !("id" in spec)) {
-      throw new Error(specPath + " did not yield an ExtensionSpec");
-    }
-    if (spec.id !== opts.specId) {
-      throw new Error(specPath + " id does not match the materialized hook command");
-    }
-    return runCodexHook(spec, opts);
-  });
-}`,
-    "export { dispatchCodexHook };",
-    "",
-  ].join("\n\n");
+export interface RunCodexHookCliOptions {
+  readonly argv?: readonly string[];
 }
 
-/** Execute a portable hook. A matching materialized placement is required for
+/** Bundled ESM CLI hook runner invoked directly by Codex `hooks/hooks.json`:
+ *    `node "$PLUGIN_ROOT/dist/hook-runner.mjs" '<specId>' '<specEvent>' '<kind>' '<codexEvent>'`
+ *
+ *  Accepts either a legacy `ExtensionSpec` or a `PluginHookRuntime`
+ *  (`@gonk/extension-spec/plugin`). Fails soft to `{}` on errors. */
+export async function runCodexHookCli(
+  specOrFactory:
+    | ExtensionSpec
+    | PluginHookRuntime
+    | (() => ExtensionSpec | PluginHookRuntime | Promise<ExtensionSpec | PluginHookRuntime>),
+  opts: RunCodexHookCliOptions = {},
+): Promise<void> {
+  const argv = opts.argv ?? process.argv;
+  const specId = argv[2];
+  const specEvent = argv[3];
+  const placementKind = argv[4];
+  const codexEvent = argv[5];
+
+  if (!specId || !specEvent || !placementKind || !codexEvent) {
+    process.stdout.write("{}");
+    return;
+  }
+
+  const placement = {
+    kind: placementKind,
+    event: codexEvent,
+  } as CodexHookPlacementAuthorization;
+  if (!isValidCodexHookPlacement(placement)) {
+    process.stdout.write("{}");
+    return;
+  }
+
+  const payload = await readStdinJson();
+  try {
+    const out = await withSuppressedHandlerStdout(async () => {
+      const spec =
+        typeof specOrFactory === "function" ? await specOrFactory() : specOrFactory;
+      if (!spec || typeof spec !== "object" || !("id" in spec)) {
+        throw new Error("Codex hook runner did not yield an ExtensionSpec or PluginHookRuntime");
+      }
+      if (spec.id !== specId) {
+        throw new Error(
+          `Codex hook spec id '${spec.id}' does not match materialized '${specId}'`,
+        );
+      }
+      return runCodexHook(spec, { specEvent, placement, payload });
+    });
+    process.stdout.write(JSON.stringify(out));
+  } catch (error) {
+    process.stderr.write(
+      `[gonk-codex-hook] ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+    );
+    process.stdout.write("{}");
+  }
+}
+
+/** Execute a portable hook from either a legacy `ExtensionSpec` or a
+ *  `PluginHookRuntime`. A matching materialized placement is required for
  *  any model-visible context; unplaced direct calls can only run side effects. */
 export async function runCodexHook(
-  spec: ExtensionSpec,
+  specOrRuntime: ExtensionSpec | PluginHookRuntime,
   opts: {
     specEvent: string;
     payload?: unknown;
@@ -155,9 +224,6 @@ export async function runCodexHook(
     }
   }
 
-  const handler = spec.hooks?.[opts.specEvent];
-  if (!handler) return {};
-
   const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
   const isBoundary =
     opts.specEvent === "session_start" &&
@@ -169,6 +235,50 @@ export async function runCodexHook(
     opts.placement?.kind === "action-context" &&
     isActionContextEvent(opts.placement.event) &&
     payload.hook_event_name === opts.placement.event;
+
+  if (isPluginHookRuntime(specOrRuntime)) {
+    const handler = specOrRuntime.handlers[opts.specEvent as PortableHookEvent];
+    if (!handler) return {};
+
+    const captured: string[] = [];
+    const canInject = isBoundary || isActionContext;
+    const authority = isBoundary
+      ? "boundary-context"
+      : isActionContext
+        ? "action-context"
+        : "side-effect";
+    const hostEvent = opts.placement?.event ?? (typeof payload.hook_event_name === "string" ? payload.hook_event_name : opts.specEvent);
+    const toolCall = parseCodexToolCall(payload);
+
+    const ctx: PortableHookContext = {
+      host: "codex",
+      event: opts.specEvent as PortableHookEvent,
+      hostEvent,
+      authority,
+      cwd,
+      ...(typeof payload.session_id === "string" ? { sessionId: payload.session_id } : {}),
+      ...(typeof payload.source === "string" ? { source: payload.source } : {}),
+      ...(toolCall ? { toolCall } : {}),
+      rawEvent: payload,
+      ...(canInject
+        ? {
+            injectContext(text: string) {
+              if (typeof text === "string" && text.trim()) captured.push(text.trim());
+            },
+          }
+        : {}),
+    };
+
+    await withSuppressedHandlerStdout(() => handler(ctx));
+    if (isBoundary) return buildContextOutput("SessionStart", captured);
+    if (isActionContext) {
+      return buildContextOutput(opts.placement!.event as CodexActionContextEvent, captured);
+    }
+    return {};
+  }
+
+  const handler = specOrRuntime.hooks?.[opts.specEvent];
+  if (!handler) return {};
 
   if (isBoundary) {
     const source = payload.source as CodexBoundaryHookContext["source"];
@@ -207,17 +317,25 @@ export async function runCodexHook(
   return {};
 }
 
+function parseCodexToolCall(payload: Record<string, unknown>): PortableToolCall | undefined {
+  const name = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
+  if (!name) return undefined;
+  const rawArgs = payload.tool_input;
+  return {
+    ...(typeof payload.tool_use_id === "string" ? { id: payload.tool_use_id } : {}),
+    name,
+    ...(rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+      ? { args: rawArgs as Record<string, unknown> }
+      : {}),
+  };
+}
+
 function buildContextOutput(
   hookEventName: "SessionStart" | CodexActionContextEvent,
   captured: string[],
 ): CodexHookOutput {
-  const additionalContext = captured.join("\n\n");
+  const additionalContext = joinAndCapContext(captured, MAX_BOUNDARY_CONTEXT_CHARS);
   if (!additionalContext) return {};
-  if (additionalContext.length > MAX_BOUNDARY_CONTEXT_CHARS) {
-    throw new Error(
-      `Codex hook context exceeds ${MAX_BOUNDARY_CONTEXT_CHARS} characters; refusing injection`,
-    );
-  }
   return { hookSpecificOutput: { hookEventName, additionalContext } } as CodexHookOutput;
 }
 
@@ -234,28 +352,6 @@ function isValidCodexHookPlacement(value: unknown): value is CodexHookPlacementA
     return CODEX_HOOK_EVENTS.includes(placement.event as CodexHookEvent);
   }
   return false;
-}
-
-/** Hook stdout is a host-owned JSON protocol channel. Handlers may use stderr
- *  for diagnostics, but their stdout is discarded so it cannot corrupt the
- *  envelope returned by the dispatcher. */
-async function withSuppressedHandlerStdout<T>(run: () => T | Promise<T>): Promise<T> {
-  const originalWrite = process.stdout.write;
-  const originalLog = console.log;
-  const originalInfo = console.info;
-  const originalDebug = console.debug;
-  process.stdout.write = (() => true) as typeof process.stdout.write;
-  console.log = () => {};
-  console.info = () => {};
-  console.debug = () => {};
-  try {
-    return await run();
-  } finally {
-    process.stdout.write = originalWrite;
-    console.log = originalLog;
-    console.info = originalInfo;
-    console.debug = originalDebug;
-  }
 }
 
 function isSessionStartSource(

@@ -1,15 +1,32 @@
 import type { ExtensionSpec, SlashCommandSpec, SubcommandSpec } from "@gonk/extension-spec";
+import type {
+  MaterializationDiagnostic,
+  MaterializationManifest,
+  PluginAuthor,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
+} from "@gonk/extension-spec/plugin";
+
+export type {
+  MaterializationDiagnostic,
+  MaterializationManifest,
+  PluginAuthor,
+  PluginHookRuntime,
+  PluginSkillSource,
+  PluginSpec,
+};
 
 // =============================================================================
 // Materialization options + manifest
 // =============================================================================
 
-/** Input to `materializeCodexPlugin`. The shared `ExtensionSpec` remains the
- *  source of truth; this adapter translates it into Codex's filesystem plugin
- *  contract. */
+/** Input to `materializeCodexPlugin`. Accepts either a legacy `ExtensionSpec`
+ *  or a declarative `PluginSpec` (`@gonk/extension-spec/plugin`) and translates
+ *  it into Codex's filesystem plugin contract. */
 export interface MaterializeCodexOptions {
-  /** The shared host-agnostic spec to materialize. */
-  spec: ExtensionSpec;
+  /** The shared host-agnostic spec (`ExtensionSpec` or declarative `PluginSpec`) to materialize. */
+  spec: ExtensionSpec | PluginSpec;
 
   /** Plugin root on disk. The materializer writes only inside this directory,
    *  creating it when missing. */
@@ -22,6 +39,10 @@ export interface MaterializeCodexOptions {
   /** Version string recorded in `.codex-plugin/plugin.json`.
    *  Defaults to `"0.0.0"` so install-time callers can pin it explicitly. */
   version?: string;
+
+  /** Optional plugin author metadata (opt-in; omitted unless supplied here or
+   *  via `manifest.author`). */
+  author?: string | PluginAuthor;
 
   /** Optional Codex marketplace/interface metadata. Values supplied here
    *  override the defaults derived from the spec. */
@@ -45,14 +66,21 @@ export interface MaterializeCodexOptions {
    *  the default remains side-effect-only during a turn. */
   hookPlacement?: CodexHookPlacementPolicy;
 
+  /** Relative path to the plugin's bundled ESM hook runner inside `outDir`
+   *  (e.g. `"dist/hook-runner.mjs"`). Used to construct the default
+   *  `$PLUGIN_ROOT`-anchored Node command when `hookDispatchBinary` is omitted. */
+  hookRunnerPath?: string;
+
   /** Command prefix referenced from generated `hooks/hooks.json` entries.
-   *  Must contain `$PLUGIN_ROOT`. Defaults to the materializer-emitted local
-   *  runner at `node "$PLUGIN_ROOT/hooks/gonk-codex-hook.mjs"`. */
+   *  Must contain `$PLUGIN_ROOT`. Defaults to the plugin's bundled ESM runner
+   *  at `node "$PLUGIN_ROOT/dist/hook-runner.mjs"`. */
   hookDispatchBinary?: string;
 
-  /** Explicit skills to write. When omitted, the default derives one skill from
-   *  `spec.command` if present. */
-  skills?: CodexSkill[];
+  /** Explicit skills to write. Accepts inline `CodexSkill` entries as well as
+   *  canonical `PluginSkillSource` directories (`{ kind: "directory", dir }`)
+   *  or inline skill sources (`{ kind: "inline", ... }`). When omitted, the
+   *  default derives one skill from `spec.command` if present. */
+  skills?: readonly (CodexSkill | PluginSkillSource)[];
 
   /** Optional MCP server entry. When present the materializer writes `.mcp.json`
    *  and points the plugin manifest's `mcpServers` field at it. */
@@ -62,31 +90,32 @@ export interface MaterializeCodexOptions {
    *  Defaults to `gonk-${spec.id}` to match the existing gonk Codex packages and
    *  keep server identity distinct from Claude's bare capability keys. */
   mcpServerKey?: string;
+
+  /** When `true`, throw on any materialization diagnostic (including warnings
+   *  for dropped non-enforcing hooks). Dropped `enforcing` bindings always
+   *  throw unless `strict: false` is explicitly passed alongside `onDiagnostic`. */
+  strict?: boolean;
+
+  /** Optional diagnostic sink invoked whenever a portable hook binding cannot
+   *  be mapped onto Codex's native hook table. */
+  onDiagnostic?: (diagnostic: MaterializationDiagnostic) => void;
 }
 
 /** Shape of a single entry under `.mcp.json` -> `mcpServers`. Codex plugin
  *  examples use stdio entries with relative cwd rooted at the plugin directory,
- *  but HTTP entries are intentionally allowed for compatibility with existing
- *  Codex plugins. */
+ *  but HTTP entries (including `@gonk/extension-spec/plugin`'s
+ *  `StreamableHttpMcpServerEntry`) are also supported. */
 export interface McpServerEntry {
   type?: "stdio" | "http";
+  transport?: "stdio" | "http";
   command?: string;
-  args?: string[];
+  args?: readonly string[];
   cwd?: string;
-  env?: Record<string, string>;
+  env?: Readonly<Record<string, string>>;
   url?: string;
   bearer_token_env_var?: string;
-  headers?: Record<string, string>;
-}
-
-/** Returned by `materializeCodexPlugin`. Lists every file written, relative to
- *  `outDir`, plus the absolute plugin root. */
-export interface MaterializationManifest {
-  pluginRoot: string;
-  specId: string;
-  packageName: string;
-  written: string[];
-  manifestPath: string;
+  bearerTokenEnvVar?: string;
+  headers?: Readonly<Record<string, string>>;
 }
 
 // =============================================================================

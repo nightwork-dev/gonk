@@ -1,34 +1,26 @@
 import {
-  acquireHostStorage,
-  type AcquireBoundHostStorageOptions,
-  type AcquireHostStorageOptions,
+  acquireDefaultHostStorage,
+  type AcquireBoundDefaultHostStorageOptions,
+  type AcquireDefaultHostStorageOptions,
+  type DefaultStorageConsumer,
   type HostBoundStorageLease,
   type HostStorageLease,
-  type HostStoragePolicy,
 } from "@gonk/store/host-storage";
-import type { ScopeEnvironment, ScopeStore } from "@gonk/scope";
 
-/** The Claude host shares Pi's established storage for knowing memory, so a
- * memory one host writes is the memory the other reads. This mapping belongs
- * to the host, never to a capability. */
-export type ClaudeStorageConsumer = "knowing";
-
-const CLAUDE_STORAGE_POLICY: HostStoragePolicy<ClaudeStorageConsumer> = {
-  layout: { knowing: "memory" },
-};
-
+export type ClaudeStorageConsumer = DefaultStorageConsumer;
 export type ClaudeStorageLease = HostStorageLease;
 export type ClaudeBoundStorageLease = HostBoundStorageLease;
+export type AcquireClaudeStorageOptions = AcquireDefaultHostStorageOptions;
+export type AcquireBoundClaudeStorageOptions = AcquireBoundDefaultHostStorageOptions;
 
-export interface AcquireClaudeStorageOptions extends Omit<AcquireHostStorageOptions<ClaudeStorageConsumer>, "policy"> {
-  env: ScopeEnvironment;
-}
-export interface AcquireBoundClaudeStorageOptions extends Omit<AcquireBoundHostStorageOptions<ClaudeStorageConsumer>, "policy"> {
-  scope: ScopeStore;
-}
-
-export function acquireClaudeStorage(options: AcquireBoundClaudeStorageOptions): ClaudeBoundStorageLease;
+/** Acquire host-owned Gonk storage using the shared compatibility layout so
+ *  Claude Code sessions share Comms, jobs, memory, and persona state with Pi,
+ *  Codex, and Antigravity — completely independent of `CLAUDE_CONFIG_DIR`
+ *  plugin placement directories. */
+export function acquireClaudeStorage(
+  options: AcquireBoundClaudeStorageOptions,
+): ClaudeBoundStorageLease;
 export function acquireClaudeStorage(options: AcquireClaudeStorageOptions): ClaudeStorageLease;
 export function acquireClaudeStorage(options: AcquireClaudeStorageOptions): ClaudeStorageLease {
-  return acquireHostStorage({ ...options, policy: CLAUDE_STORAGE_POLICY });
+  return acquireDefaultHostStorage(options);
 }

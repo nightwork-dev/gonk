@@ -111,6 +111,8 @@ describe("resolveAdvertisedDescription — capability-state predicate", () => {
 });
 
 describe("toAgentTool — degraded description integration", () => {
+  const agentOpts = { auth: OWNER_AUTH, security: { approvalMode: "bypass" as const } };
+
   it("uses full description when capabilityFor() returns 'full', with cost/latency hints appended to it", () => {
     const tool = makeTool({
       degradedDescription: "Degraded description.",
@@ -118,7 +120,7 @@ describe("toAgentTool — degraded description integration", () => {
       cost: "low",
       latency: "instant",
     });
-    const agent = toAgentTool(tool);
+    const agent = toAgentTool(tool, agentOpts);
     expect(agent.description).toBe(
       "Full-capability description. Cost: low. Latency: instant.",
     );
@@ -131,7 +133,7 @@ describe("toAgentTool — degraded description integration", () => {
       cost: "low",
       latency: "instant",
     });
-    const agent = toAgentTool(tool);
+    const agent = toAgentTool(tool, agentOpts);
     expect(agent.description).toBe(
       "Degraded description. Cost: low. Latency: instant.",
     );
@@ -145,7 +147,7 @@ describe("toAgentTool — degraded description integration", () => {
       },
       cost: "low",
     });
-    const agent = toAgentTool(tool);
+    const agent = toAgentTool(tool, agentOpts);
     expect(agent.description).toBe("Full-capability description. Cost: low.");
   });
 });

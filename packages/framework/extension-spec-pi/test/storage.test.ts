@@ -38,9 +38,10 @@ describe("Pi host storage", () => {
     const { homeRoot, env, scope } = fixture();
     const first = acquirePiStorage({ consumer: "memory", scope, env, defaultTier: "global" });
     stateOf(first).kv("memory-curated").set("claim", { value: "kept" });
+    first.source.vector("global").ensureSpace("default", { dimensions: 2 });
     first.source.vector("global").upsert("recall", {
       id: "one",
-      vector: Float32Array.from([1, 0]),
+      vectors: { default: Float32Array.from([1, 0]) },
       metadata: { source: "test" },
     });
     first.close();
@@ -79,9 +80,10 @@ describe("Pi host storage", () => {
     mkdirSync(legacy, { recursive: true });
     const adapter = new SqliteAdapter({ path: join(legacy, "state.db") });
     adapter.kv.set("memory-key", { preserved: true });
+    adapter.vector.ensureSpace("default", { dimensions: 2 });
     adapter.vector.upsert("memory-vectors", {
       id: "legacy-vector",
-      vector: Float32Array.from([0, 1]),
+      vectors: { default: Float32Array.from([0, 1]) },
       metadata: { preserved: true },
     });
     adapter.close();

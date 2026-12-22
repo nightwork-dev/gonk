@@ -20,6 +20,10 @@
       "types": "./dist/placement.d.ts",
       "import": "./dist/placement.js"
     },
+    "./run-hook": {
+      "types": "./dist/run-hook.d.ts",
+      "import": "./dist/run-hook.js"
+    },
     "./storage": {
       "types": "./dist/storage.d.ts",
       "import": "./dist/storage.js"

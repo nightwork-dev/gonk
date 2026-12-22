@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { MemoryScopeStore } from "@gonk/scope";
-import type { ExtensionSpec, SubcommandContext } from "@gonk/extension-spec";
+import {
+  clearGonkExtensions,
+  findGonkExtension,
+  type ExtensionSpec,
+  type SubcommandContext,
+} from "@gonk/extension-spec";
 import {
   registerSpecExtensionCli,
   type CliRuntime,
@@ -156,5 +161,18 @@ describe("registerSpecExtensionCli", () => {
     const out = cliCtx.stderr.calls.join("");
     expect(out).toContain("Name:");
     expect(out).toContain("bob");
+  });
+
+  it("records the extension in the host-neutral process registry without Pi dependencies", () => {
+    clearGonkExtensions();
+    const { cli } = makeFakeCli();
+    const scope = new MemoryScopeStore();
+    registerSpecExtensionCli({
+      cli,
+      scope,
+      spec: { id: "cli-only-ext", description: "CLI-only extension" },
+    });
+    expect(findGonkExtension("cli-only-ext")?.specId).toBe("cli-only-ext");
+    clearGonkExtensions();
   });
 });

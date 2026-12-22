@@ -1,10 +1,11 @@
 import type { ScopeName, ScopeStore } from "@gonk/scope";
-import type { SettingsSpec, SettingsItem } from "@gonk/extension-spec";
-import { input, select, confirm, number } from "@inquirer/prompts";
 import {
   readSettingValue,
   writeSettingValue,
-} from "@gonk/extension-spec-pi";
+  type SettingsItem,
+  type SettingsSpec,
+} from "@gonk/extension-spec";
+import { input, select, confirm, number } from "@inquirer/prompts";
 
 export interface SettingsConfigPromptOptions {
   scope: ScopeStore;

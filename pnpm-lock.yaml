@@ -489,6 +489,37 @@ importers:
       '@gonk/tool-registry':
         specifier: workspace:*
         version: link:../../core/tool-registry
+      '@gonk/utils':
+        specifier: workspace:*
+        version: link:../../core/utils
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.19.17
+      tsup:
+        specifier: 'catalog:'
+        version: 8.5.1(postcss@8.5.23)(typescript@5.9.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@22.19.17)(vite@7.3.7(@types/node@22.19.17)(yaml@2.9.0))
+
+  packages/framework/extension-spec-antigravity:
+    dependencies:
+      '@gonk/extension-spec':
+        specifier: workspace:*
+        version: link:../extension-spec
+      '@gonk/scope':
+        specifier: workspace:*
+        version: link:../../core/scope
+      '@gonk/store':
+        specifier: workspace:*
+        version: link:../../core/store
+      '@gonk/utils':
+        specifier: workspace:*
+        version: link:../../core/utils
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -536,18 +567,12 @@ importers:
       '@gonk/extension-spec':
         specifier: workspace:*
         version: link:../extension-spec
-      '@gonk/extension-spec-pi':
-        specifier: workspace:*
-        version: link:../extension-spec-pi
       '@gonk/scope':
         specifier: workspace:*
         version: link:../../core/scope
       '@gonk/tool-registry':
         specifier: workspace:*
         version: link:../../core/tool-registry
-      '@gonk/tool-registry-pi':
-        specifier: workspace:*
-        version: link:../../adapters/tool-registry-pi
       '@inquirer/prompts':
         specifier: 'catalog:'
         version: 7.10.1(@types/node@22.19.17)

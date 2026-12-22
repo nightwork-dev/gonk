@@ -24,10 +24,8 @@
   "dependencies": {
     "@inquirer/prompts": "catalog:",
     "@gonk/extension-spec": "workspace:*",
-    "@gonk/extension-spec-pi": "workspace:*",
     "@gonk/scope": "workspace:*",
-    "@gonk/tool-registry": "workspace:*",
-    "@gonk/tool-registry-pi": "workspace:*"
+    "@gonk/tool-registry": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",

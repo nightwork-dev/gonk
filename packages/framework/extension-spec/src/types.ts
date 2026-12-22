@@ -56,8 +56,9 @@ export interface ExtensionSpec {
 }
 
 /** Host-event hook handler. Signature is intentionally loose: the host
- *  decides what `event` and `ctx` are. The Pi runtime narrows them. */
-export type HookHandler = (event: unknown, ctx: unknown) => void | Promise<void>;
+ *  decides what `event` and `ctx` are, and enforcing/result-chaining hosts
+ *  (Pi, Claude) inspect or forward the returned value. */
+export type HookHandler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
 
 // =============================================================================
 // Slash command

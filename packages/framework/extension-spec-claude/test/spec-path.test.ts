@@ -22,11 +22,15 @@ function createPluginRoot(): string {
 }
 
 describe("resolveClaudeHookSpecPath", () => {
-  it("prefers an ESM hook runtime when both module formats exist", () => {
+  it("prefers ESM .mjs over .js over legacy .cjs", () => {
     const root = createPluginRoot();
     writeFileSync(join(root, "dist", "hook-spec.cjs"), "module.exports = {};\n");
-    writeFileSync(join(root, "dist", "hook-spec.mjs"), "export default {};\n");
+    expect(resolveClaudeHookSpecPath(root)).toBe(join(root, "dist", "hook-spec.cjs"));
 
+    writeFileSync(join(root, "dist", "hook-spec.js"), "export default {};\n");
+    expect(resolveClaudeHookSpecPath(root)).toBe(join(root, "dist", "hook-spec.js"));
+
+    writeFileSync(join(root, "dist", "hook-spec.mjs"), "export default {};\n");
     expect(resolveClaudeHookSpecPath(root)).toBe(join(root, "dist", "hook-spec.mjs"));
   });
 

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 
 import type { ExtensionSpec } from "@gonk/extension-spec";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +13,8 @@ import {
   type CodexBoundaryHookContext,
   type CodexSideEffectHookContext,
   defaultCodexHookPlacement,
+  dispatchCodexHook,
+  resolveCodexHookSpecPath,
   runCodexHook,
   materializeCodexPlugin,
 } from "../src/index.ts";
@@ -347,48 +350,146 @@ describe("runCodexHook", () => {
   });
 });
 
-describe("gonk-codex-hook executable", () => {
+describe("resolveCodexHookSpecPath & dispatchCodexHook", () => {
+  it("prefers ESM .mjs over .js and falls back to legacy .cjs", () => {
+    const distDir = join(pluginRoot, "dist");
+    mkdirSync(distDir, { recursive: true });
+    writeFileSync(join(distDir, "hook-spec.cjs"), "module.exports = {};\n");
+    expect(resolveCodexHookSpecPath(pluginRoot)).toBe(join(distDir, "hook-spec.cjs"));
+
+    writeFileSync(join(distDir, "hook-spec.js"), "export default {};\n");
+    expect(resolveCodexHookSpecPath(pluginRoot)).toBe(join(distDir, "hook-spec.js"));
+
+    writeFileSync(join(distDir, "hook-spec.mjs"), "export default {};\n");
+    expect(resolveCodexHookSpecPath(pluginRoot)).toBe(join(distDir, "hook-spec.mjs"));
+  });
+
+  it("loads an ESM dist/hook-spec.mjs module directly without CJS trampolines", async () => {
+    const distDir = join(pluginRoot, "dist");
+    mkdirSync(distDir, { recursive: true });
+    writeFileSync(
+      join(distDir, "hook-spec.mjs"),
+      `export default async () => ({
+  id: "esm-fixture",
+  description: "ESM spec",
+  hooks: {
+    session_start: (_event, ctx) => {
+      console.log("esm-noise");
+      ctx.injectContext("esm-floor:" + ctx.source);
+    },
+  },
+});
+`,
+    );
+
+    const out = await dispatchCodexHook({
+      root: pluginRoot,
+      specId: "esm-fixture",
+      specEvent: "session_start",
+      placement: { kind: "boundary-context", event: "SessionStart" },
+      payload: { hook_event_name: "SessionStart", source: "startup" },
+    });
+    expect(out).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: "esm-floor:startup",
+      },
+    });
+  });
+
+  it("executes a declarative PluginHookRuntime directly with typed PortableHookContext", async () => {
+    const runtime = {
+      id: "comms",
+      handlers: {
+        session_start(ctx: import("@gonk/extension-spec/plugin").PortableHookContext) {
+          expect(ctx.host).toBe("codex");
+          expect(ctx.sessionId).toBe("codex-sess-7");
+          ctx.injectContext?.("portable-codex-floor");
+        },
+        after_tool(ctx: import("@gonk/extension-spec/plugin").PortableHookContext) {
+          expect(ctx.toolCall?.name).toBe("Bash");
+          ctx.injectContext?.("after:" + ctx.toolCall?.name);
+        },
+      },
+    };
+
+    await expect(
+      runCodexHook(runtime, {
+        specEvent: "session_start",
+        placement: { kind: "boundary-context", event: "SessionStart" },
+        payload: {
+          hook_event_name: "SessionStart",
+          source: "startup",
+          session_id: "codex-sess-7",
+        },
+      }),
+    ).resolves.toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: "portable-codex-floor",
+      },
+    });
+
+    await expect(
+      runCodexHook(runtime, {
+        specEvent: "after_tool",
+        placement: { kind: "action-context", event: "PostToolUse" },
+        payload: {
+          hook_event_name: "PostToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "ls" },
+        },
+      }),
+    ).resolves.toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext: "after:Bash",
+      },
+    });
+  });
+});
+
+describe("gonk-codex-hook bundled ESM runner executable", () => {
   it("runs materialized action context only for its authorized Codex event", () => {
     const distDir = join(pluginRoot, "dist");
     const marker = join(pluginRoot, "turn-fired.txt");
-    // The host contract loads dist/hook-spec.cjs from PLUGIN_ROOT.
+    const runHookDist = pathToFileURL(join(import.meta.dirname, "..", "dist", "run-hook.js")).href;
     mkdirSync(distDir, { recursive: true });
     writeFileSync(
-      join(distDir, "hook-spec.cjs"),
+      join(distDir, "hook-runner.mjs"),
       [
-        "const fs = require('node:fs');",
-        "console.log('toplevel-noise');",
-        "process.stdout.write('TOPLEVEL-INJECTED');",
-        "module.exports = { default: () => {",
+        "import fs from 'node:fs';",
+        `import { runCodexHookCli } from ${JSON.stringify(runHookDist)};`,
+        "await runCodexHookCli(() => {",
         "  console.log('factory-noise');",
         "  process.stdout.write('FACTORY-INJECTED');",
         "  return {",
-        "  id: 'fixture', description: 'fixture', hooks: {",
-        "    session_start: (_event, ctx) => {",
-        "      console.log('boundary-noise');",
-        "      process.stdout.write('boundary-raw-noise');",
-        "      ctx.injectContext('fixed-floor');",
-        "    },",
-        "    before_provider_request: (_event, ctx) => {",
-        "      console.log('turn-noise');",
-        "      process.stdout.write('turn-raw-noise');",
-        "      fs.writeFileSync(process.env.HOOK_MARKER, String('injectContext' in ctx));",
-        "    },",
-        "    after_tool: (_event, ctx) => {",
-        "      console.log('action-noise');",
-        "      process.stdout.write('action-raw-noise');",
-        "      ctx.injectContext('action-floor:' + ctx.hookEventName);",
-        "      fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
-        "    },",
-        "    session_end: (_event, ctx) => {",
-        "      fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
-        "    },",
-        "    interrupt: (_event, ctx) => {",
-        "      fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
+        "    id: 'fixture', description: 'fixture', hooks: {",
+        "      session_start: (_event, ctx) => {",
+        "        console.log('boundary-noise');",
+        "        process.stdout.write('boundary-raw-noise');",
+        "        ctx.injectContext('fixed-floor');",
+        "      },",
+        "      before_provider_request: (_event, ctx) => {",
+        "        console.log('turn-noise');",
+        "        process.stdout.write('turn-raw-noise');",
+        "        fs.writeFileSync(process.env.HOOK_MARKER, String('injectContext' in ctx));",
+        "      },",
+        "      after_tool: (_event, ctx) => {",
+        "        console.log('action-noise');",
+        "        process.stdout.write('action-raw-noise');",
+        "        ctx.injectContext('action-floor:' + ctx.hookEventName);",
+        "        fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
+        "      },",
+        "      session_end: (_event, ctx) => {",
+        "        fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
+        "      },",
+        "      interrupt: (_event, ctx) => {",
+        "        fs.writeFileSync(process.env.HOOK_MARKER, ctx.kind);",
+        "      }",
         "    }",
-        "  }",
         "  };",
-        "} };",
+        "});",
       ].join("\n"),
     );
 

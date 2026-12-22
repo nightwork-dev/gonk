@@ -12,6 +12,10 @@
       "types": "./dist/parse-args.d.ts",
       "import": "./dist/parse-args.js"
     },
+    "./placement": {
+      "types": "./dist/placement.d.ts",
+      "import": "./dist/placement.js"
+    },
     "./storage": {
       "types": "./dist/storage.d.ts",
       "import": "./dist/storage.js"

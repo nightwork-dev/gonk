@@ -1,24 +1,25 @@
 # @gonk/extension-spec-codex
 
-Codex materializer for `@gonk/extension-spec`. It translates an `ExtensionSpec`
-into a Codex plugin tree on disk: `.codex-plugin/plugin.json`, optional
-`.mcp.json`, `skills/*/SKILL.md`, optional `hooks/hooks.json`, and
-`.gonk-materialize.json`.
+Codex materializer, bundled ESM hook runtime, placement resolver, and host storage binding for `@gonk/extension-spec`. It translates either an `ExtensionSpec` or a declarative `PluginSpec` (`@gonk/extension-spec/plugin`) into a Codex plugin tree on disk: `.codex-plugin/plugin.json`, optional `.mcp.json`, `skills/*/SKILL.md`, optional `hooks/hooks.json`, and `.gonk-materialize.json`.
 
 ## How Codex loads a gonk plugin
 
-Codex discovers installed plugins from versioned plugin cache trees under
-`~/.codex/plugins/cache/**/.codex-plugin/plugin.json`. `materializeCodexPlugin`
-writes the same contract into any plugin root you choose. Re-running is
-idempotent, and obsolete files from a prior run are swept according to the
-`.gonk-materialize.json` sidecar.
+Use `resolveCodexPluginPlacement` (`@gonk/extension-spec-codex/placement`) to resolve the plugin install directory for user scope (`providerConfigRoot`, `CODEX_HOME`, shadow `HOME/.codex`, or `~/.codex`) or project scope (`<workspaceRoot>/.codex/plugins/<pluginId>`), then call `materializeCodexPlugin`:
 
 ```ts
-import { materializeCodexPlugin } from "@gonk/extension-spec-codex";
+import {
+  materializeCodexPlugin,
+  resolveCodexPluginPlacement,
+} from "@gonk/extension-spec-codex";
+
+const placement = resolveCodexPluginPlacement({
+  pluginId: "codex-memory",
+  scope: "user",
+});
 
 const manifest = materializeCodexPlugin({
-  spec,
-  outDir: "~/.codex/plugins/cache/gonk/codex-memory/0.0.0",
+  spec, // ExtensionSpec or declarative PluginSpec
+  outDir: placement.pluginDir,
   packageName: "@gonk/codex-memory",
   version: "1.2.3",
   mcpServerEntry: {
@@ -29,80 +30,40 @@ const manifest = materializeCodexPlugin({
 });
 ```
 
+`author` and `interface.developerName` are opt-in via caller options (`author`, `manifest.author`, `interface.developerName`) or `PluginSpec.author`.
+
 ## What gets written
 
 | Path | Purpose |
 |---|---|
 | `.codex-plugin/plugin.json` | Plugin manifest and interface metadata |
-| `.mcp.json` | MCP server entry, when `mcpServerEntry` is set |
-| `skills/<name>/SKILL.md` | Codex skill guidance derived from the spec command or explicit skills |
-| `hooks/hooks.json` | Cache-safe lifecycle dispatch for recognized `spec.hooks` entries |
-| `hooks/gonk-codex-hook.mjs` | Plugin-local dispatcher referenced through `PLUGIN_ROOT` |
-| `.gonk-materialize.json` | Sidecar tracking the write set for sweep on next run |
+| `.mcp.json` | Stdio or Streamable HTTP MCP server entry(s) |
+| `skills/<name>/SKILL.md` | Canonical `PluginSkillSource` directories or inline Codex skills |
+| `hooks/hooks.json` | Cache-safe lifecycle dispatch referencing `$PLUGIN_ROOT/dist/hook-runner.mjs` |
+| `.gonk-materialize.json` | Sidecar tracking the write set for idempotent sweeps |
 
-## MCP server convention
+## Hook convention and bundled ESM runner
 
-Existing gonk Codex packages use ESM MCP servers launched by Node:
-`node ./dist/mcp-server.js` with `cwd: "."`. Server keys default to
-`gonk-<spec.id>` so Codex server identity stays distinct from Claude's bare
-capability keys.
+Plugins that use hooks bundle an ESM entrypoint at `dist/hook-runner.mjs` calling `runCodexHookCli(specOrRuntime)` from `@gonk/extension-spec-codex/run-hook`:
 
-## Storage
+```ts
+import { runCodexHookCli } from "@gonk/extension-spec-codex/run-hook";
 
-`@gonk/extension-spec-codex/storage` gives a Codex plugin its state through the
-host. `acquireCodexStorage({ consumer, env })` takes `jobs`, `comms`, `knowing`
-or `skill-creator`, and leases the same SQLite file Pi uses for that consumer
-and home. `skill-creator` gets an in-memory store for a tier with no home;
-the others throw.
+await runCodexHookCli(runtime); // PluginHookRuntime or ExtensionSpec (or factory)
+```
 
-## Hook convention and cache epochs
-
-When `spec.hooks` contains recognized portable events, the materializer writes
-`hooks/hooks.json`, emits a plugin-local dispatcher, and points the plugin
-manifest at the hook file. Consumers that use hook dispatch must first bundle their spec as
-`dist/hook-spec.cjs`, exporting the `ExtensionSpec` (or a zero-argument factory)
-as the default export. Materialization fails rather than activating hooks when
-that artifact is absent. Codex supplies the plugin root through `PLUGIN_ROOT`,
-and generated commands resolve the dispatcher only through that anchored path.
+Materialization checks that `dist/hook-runner.mjs` (or an explicit `hookRunnerPath` / `$PLUGIN_ROOT`-anchored `hookDispatchBinary`) exists before activating `hooks/hooks.json`. For legacy packages using `gonk-codex-hook` / `dispatchCodexHook`, `resolveCodexHookSpecPath` resolves `dist/hook-spec.mjs` → `dist/hook-spec.js` → `dist/hook-spec.cjs`.
 
 The default mapping is deliberately narrow:
 
 | Portable event | Codex event | Context contract |
 |---|---|---|
-| `session_start` | `SessionStart` (`startup\|resume\|clear\|compact\|fork`) | May emit a deterministic instruction floor, capped at 16,384 characters |
-| `before_provider_request` | `UserPromptSubmit` | Side effects only; runtime output is always `{}` |
+| `session_start` | `SessionStart` (`startup\|resume\|clear\|compact\|fork`) | Deterministic instruction floor, capped at 16,384 characters |
+| `before_provider_request` / `user_prompt_submit` | `UserPromptSubmit` | Side effects only by default; `action-context` is opt-in |
 | `turn_complete` | `Stop` | Side effects only; runtime output is always `{}` |
 
-Codex reports post-compaction reinjection as `SessionStart` with
-`source: "compact"`; a forked thread uses `source: "fork"`. `PostCompact` itself
-does not support additional developer context. The runtime grants
-`injectContext()` at `SessionStart` only when the materialized command authorizes
-that exact event and the payload includes a recognized start source.
+Handler stdout (`console.log`, `console.info`, `console.debug`, `process.stdout.write`) is suppressed during evaluation and execution so Codex's JSON hook channel stays clean; stderr remains available for diagnostics.
 
-`PreToolUse`, `PostToolUse` and `UserPromptSubmit` can also return Codex
-`additionalContext`. These placements are opt-in because they can change the
-active turn. A policy can explicitly enable one and use `input.dispatchCommand()`
-to bind its event to the generated runner:
+## Shared host storage
 
-```ts
-hookPlacement: (input) => {
-  if (input.specEvent !== "after_tool") return defaultCodexHookPlacement(input);
-  const placement = { kind: "action-context", event: "PostToolUse", matcher: "Bash" } as const;
-  return [{ ...placement, command: input.dispatchCommand(placement) }];
-}
-```
-
-The command carries the placement kind and exact Codex event. The dispatcher
-requires `payload.hook_event_name` to match those command arguments before it
-runs the portable handler, so a payload field cannot grant action-context
-authority. Other placements receive a side-effect-only context and return `{}`.
-Query-dependent memory, knowledge, persona, and self-model context remains
-pull-based through tools and skills.
-
-Spec-owned stdout is suppressed for every event, covering module evaluation,
-factory resolution, and handler execution: `console.log`, `console.info`,
-`console.debug`, and direct `process.stdout.write` calls cannot corrupt Codex's
-JSON hook protocol. Stderr remains available for diagnostics.
-
-Plugin hooks retain Codex's normal hash-based trust review; installation or
-enablement alone does not trust a generated command hook.
+Import `acquireCodexStorage` from `@gonk/extension-spec-codex/storage` (delegating to `acquireDefaultHostStorage` from `@gonk/store/host-storage`) so Codex sessions share Comms, jobs, memory, and persona state with Pi, Claude Code, and Antigravity independently of `CODEX_HOME`.

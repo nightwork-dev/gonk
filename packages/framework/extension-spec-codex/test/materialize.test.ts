@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,7 +68,7 @@ afterEach(() => {
 });
 
 describe("materializeCodexPlugin", () => {
-  it("writes plugin.json with Codex pointers and interface metadata", () => {
+  it("writes plugin.json with Codex pointers, interface metadata, and no hardcoded author/developerName defaults", () => {
     const spec = buildFixtureSpec();
     const manifest = materializeCodexPlugin({
       spec,
@@ -92,11 +93,28 @@ describe("materializeCodexPlugin", () => {
     expect(pluginJson.version).toBe("1.2.3");
     expect(pluginJson.skills).toBe("./skills/");
     expect(pluginJson.mcpServers).toBe("./.mcp.json");
+    expect(pluginJson.author).toBeUndefined();
+    expect(pluginJson.interface.developerName).toBeUndefined();
     expect(pluginJson.interface.displayName).toBe("gonk Memory for Codex");
     expect(pluginJson.interface.capabilities).toEqual(["Interactive", "Write"]);
   });
 
-  it("emits .mcp.json keyed with the gonk-prefixed Codex server identity by default", () => {
+  it("allows opt-in author and interface.developerName metadata via caller options", () => {
+    materializeCodexPlugin({
+      spec: buildFixtureSpec(),
+      outDir,
+      author: { name: "Acme", url: "https://acme.example" },
+      interface: { developerName: "Acme Corp" },
+    });
+
+    const pluginJson = JSON.parse(
+      readFileSync(join(outDir, ".codex-plugin", "plugin.json"), "utf8"),
+    );
+    expect(pluginJson.author).toEqual({ name: "Acme", url: "https://acme.example" });
+    expect(pluginJson.interface.developerName).toBe("Acme Corp");
+  });
+
+  it("emits .mcp.json keyed with the gonk-prefixed Codex server identity and normalizes HTTP entries", () => {
     materializeCodexPlugin({
       spec: buildFixtureSpec(),
       outDir,
@@ -111,6 +129,23 @@ describe("materializeCodexPlugin", () => {
       command: "node",
       args: ["./dist/mcp-server.js"],
       cwd: ".",
+    });
+
+    materializeCodexPlugin({
+      spec: buildFixtureSpec(),
+      outDir,
+      mcpServerEntry: {
+        transport: "http",
+        url: "https://mcp.example.com/rpc",
+        bearerTokenEnvVar: "MCP_TOKEN",
+        headers: { "X-Client": "codex" },
+      },
+    });
+    const httpParsed = JSON.parse(readFileSync(join(outDir, ".mcp.json"), "utf8"));
+    expect(httpParsed.mcpServers["gonk-memory"]).toEqual({
+      url: "https://mcp.example.com/rpc",
+      bearer_token_env_var: "MCP_TOKEN",
+      headers: { "X-Client": "codex" },
     });
   });
 
@@ -128,26 +163,49 @@ describe("materializeCodexPlugin", () => {
     expect(skill).not.toContain("experimental-summarize");
   });
 
-  it("supports explicit skills and quotes frontmatter values that need YAML quoting", () => {
-    materializeCodexPlugin({
-      spec: { id: "knowledge", description: "Knowledge tools." },
-      outDir,
-      skills: [
-        {
-          name: "gonk-knowledge",
-          description: "Use knowledge: query, fetch, write.",
-          body: "# gonk Knowledge\n\nUse it.",
-        },
-      ],
-    });
+  it("supports inline skills, canonical PluginSkillSource directories, and YAML frontmatter quoting", () => {
+    const srcRoot = mkdtempSync(join(tmpdir(), "codex-skill-src-"));
+    try {
+      const canonicalDir = join(srcRoot, "gonk-comms");
+      mkdirSync(join(canonicalDir, "references"), { recursive: true });
+      writeFileSync(
+        join(canonicalDir, "SKILL.md"),
+        "---\nname: gonk-comms\ndescription: Cross-harness comms\n---\n# Comms\n",
+      );
+      writeFileSync(join(canonicalDir, "references", "protocol.md"), "Protocol guide\n");
 
-    const skill = readFileSync(join(outDir, "skills", "gonk-knowledge", "SKILL.md"), "utf8");
-    expect(skill).toContain('description: "Use knowledge: query, fetch, write."');
+      materializeCodexPlugin({
+        spec: { id: "knowledge", description: "Knowledge tools." },
+        outDir,
+        skills: [
+          {
+            name: "gonk-knowledge",
+            description: "Use knowledge: query, fetch, write.",
+            body: "# gonk Knowledge\n\nUse it.",
+          },
+          {
+            kind: "directory",
+            dir: canonicalDir,
+          },
+        ],
+      });
+
+      const inlineSkill = readFileSync(join(outDir, "skills", "gonk-knowledge", "SKILL.md"), "utf8");
+      expect(inlineSkill).toContain('description: "Use knowledge: query, fetch, write."');
+
+      const copiedSkill = readFileSync(join(outDir, "skills", "gonk-comms", "SKILL.md"), "utf8");
+      expect(copiedSkill).toContain("# Comms");
+      expect(
+        readFileSync(join(outDir, "skills", "gonk-comms", "references", "protocol.md"), "utf8"),
+      ).toBe("Protocol guide\n");
+    } finally {
+      rmSync(srcRoot, { recursive: true, force: true });
+    }
   });
 
-  it("materializes cache-safe Codex hook mappings and manifest wiring", () => {
+  it("materializes cache-safe Codex hook mappings pointing at the bundled ESM hook runner (no codegen)", () => {
     mkdirSync(join(outDir, "dist"), { recursive: true });
-    writeFileSync(join(outDir, "dist", "hook-spec.cjs"), "module.exports = {};\n");
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// bundled runner\n");
     const manifest = materializeCodexPlugin({
       spec: buildHookFixtureSpec(),
       outDir,
@@ -167,7 +225,7 @@ describe("materializeCodexPlugin", () => {
             hooks: [
               {
                 type: "command",
-                command: 'node "$PLUGIN_ROOT/hooks/gonk-codex-hook.mjs" \'persona\' \'session_start\' \'boundary-context\' \'SessionStart\'',
+                command: 'node "$PLUGIN_ROOT/dist/hook-runner.mjs" \'persona\' \'session_start\' \'boundary-context\' \'SessionStart\'',
                 timeout: 5,
               },
             ],
@@ -178,7 +236,7 @@ describe("materializeCodexPlugin", () => {
             hooks: [
               {
                 type: "command",
-                command: 'node "$PLUGIN_ROOT/hooks/gonk-codex-hook.mjs" \'persona\' \'turn_complete\' \'side-effect\' \'Stop\'',
+                command: 'node "$PLUGIN_ROOT/dist/hook-runner.mjs" \'persona\' \'turn_complete\' \'side-effect\' \'Stop\'',
                 timeout: 5,
               },
             ],
@@ -189,7 +247,7 @@ describe("materializeCodexPlugin", () => {
             hooks: [
               {
                 type: "command",
-                command: 'node "$PLUGIN_ROOT/hooks/gonk-codex-hook.mjs" \'persona\' \'before_provider_request\' \'side-effect\' \'UserPromptSubmit\'',
+                command: 'node "$PLUGIN_ROOT/dist/hook-runner.mjs" \'persona\' \'before_provider_request\' \'side-effect\' \'UserPromptSubmit\'',
                 timeout: 5,
               },
             ],
@@ -198,7 +256,9 @@ describe("materializeCodexPlugin", () => {
       },
     });
     expect(manifest.written).toContain("hooks/hooks.json");
-    expect(manifest.written).toContain("hooks/gonk-codex-hook.mjs");
+    expect(manifest.written).not.toContain("hooks/gonk-codex-hook.mjs");
+    expect(manifest.written).not.toContain("hooks/gonk-codex-hook-policy.mjs");
+    expect(existsSync(join(outDir, "hooks", "gonk-codex-hook-policy.mjs"))).toBe(false);
     expect(JSON.stringify(hooks)).not.toContain("unknown_event");
   });
 
@@ -212,7 +272,7 @@ describe("materializeCodexPlugin", () => {
         outDir,
         skills: [{ name: "../../../../tmp/codex-skill-escape", description: "bad", body: "bad" }],
       }),
-    ).toThrow(/escapes root/);
+    ).toThrow(/Invalid skill id|escapes root/);
     expect(existsSync(escapeTarget)).toBe(false);
   });
 
@@ -256,7 +316,7 @@ describe("materializeCodexPlugin", () => {
 
   it("sweeps obsolete generated hooks", () => {
     mkdirSync(join(outDir, "dist"), { recursive: true });
-    writeFileSync(join(outDir, "dist", "hook-spec.cjs"), "module.exports = {};\n");
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
     materializeCodexPlugin({ spec: buildHookFixtureSpec(), outDir });
     expect(existsSync(join(outDir, "hooks", "hooks.json"))).toBe(true);
 
@@ -268,9 +328,9 @@ describe("materializeCodexPlugin", () => {
     expect(pluginJson.hooks).toBeUndefined();
   });
 
-  it("refuses to activate hooks without the consumer's bundled hook spec", () => {
+  it("refuses to activate hooks without the consumer's bundled hook runner", () => {
     expect(() => materializeCodexPlugin({ spec: buildHookFixtureSpec(), outDir })).toThrow(
-      /dist\/hook-spec\.cjs to exist/,
+      /dist\/hook-runner\.mjs/,
     );
     expect(existsSync(join(outDir, "hooks", "hooks.json"))).toBe(false);
   });
@@ -283,7 +343,7 @@ describe("materializeCodexPlugin", () => {
 
   it("rejects hook dispatch overrides that are not plugin-root anchored", () => {
     mkdirSync(join(outDir, "dist"), { recursive: true });
-    writeFileSync(join(outDir, "dist", "hook-spec.cjs"), "module.exports = {};\n");
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
     expect(() =>
       materializeCodexPlugin({
         spec: buildHookFixtureSpec(),
@@ -291,6 +351,127 @@ describe("materializeCodexPlugin", () => {
         hookDispatchBinary: "gonk-codex-hook",
       }),
     ).toThrow(/anchored through \$PLUGIN_ROOT/);
+  });
+
+  it("rejects hookRunnerPath containing shell metacharacters", () => {
+    expect(() =>
+      materializeCodexPlugin({
+        spec: buildHookFixtureSpec(),
+        outDir,
+        hookRunnerPath: 'dist/runner$(pwned).mjs',
+      }),
+    ).toThrow(/disallowed shell characters/);
+  });
+
+  it("materializes legacy dist/hook-spec.cjs plugins via the pre-bundled standalone ESM launcher", () => {
+    mkdirSync(join(outDir, "dist"), { recursive: true });
+    writeFileSync(
+      join(outDir, "dist", "hook-spec.cjs"),
+      `module.exports = {
+  id: "persona",
+  description: "Legacy CJS spec",
+  hooks: {
+    session_start: (_e, ctx) => ctx.injectContext("legacy-codex-ok"),
+  },
+};
+`,
+    );
+
+    const manifest = materializeCodexPlugin({
+      spec: buildHookFixtureSpec(),
+      outDir,
+    });
+    expect(manifest.written).toContain("hooks/hooks.json");
+    expect(manifest.written).toContain("hooks/gonk-codex-hook.mjs");
+
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    const cmd = hooks.hooks.SessionStart[0].hooks[0].command as string;
+    const res = spawnSync(cmd, {
+      shell: true,
+      input: JSON.stringify({ hook_event_name: "SessionStart", source: "startup", cwd: outDir }),
+      encoding: "utf8",
+      env: { ...process.env, PLUGIN_ROOT: outDir },
+    });
+    expect(res.status).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "SessionStart",
+        additionalContext: "legacy-codex-ok",
+      },
+    });
+  });
+
+  it("refuses to silently drop enforcing hooks on observe-only Codex, and surfaces diagnostics when strict: false", () => {
+    mkdirSync(join(outDir, "dist"), { recursive: true });
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
+
+    const spec = {
+      id: "comms",
+      name: "@gonk/codex-comms",
+      version: "2.0.0",
+      description: "Cross-harness messaging.",
+      author: { name: "Gonk Team", url: "https://example.com" },
+      homepage: "https://example.com/comms",
+      repository: { type: "git" as const, url: "https://github.com/example/comms.git" },
+      mcpServers: {
+        "gonk-comms": {
+          transport: "http" as const,
+          url: "https://comms.example.com/mcp",
+          bearerTokenEnvVar: "COMMS_TOKEN",
+        },
+      },
+      skills: [
+        { kind: "inline" as const, name: "gonk-comms", description: "Comms skill", body: "# Comms" },
+      ],
+      hooks: [
+        { event: "session_start" as const, authority: "boundary-context" as const, timeoutSeconds: 10 },
+        { event: "after_tool" as const, authority: "action-context" as const, matcher: "Bash" },
+        { event: "before_tool" as const, authority: "enforcing" as const },
+        { event: "before_model_call" as const, authority: "side-effect" as const },
+      ],
+    };
+
+    // By default, refusing to silently drop enforcing hooks throws:
+    expect(() => materializeCodexPlugin({ spec, outDir })).toThrow(
+      /refused to silently drop enforcing hook/,
+    );
+
+    // Explicit opt-out with diagnostic callback surfaces both diagnostics:
+    const diagnostics: import("../src/types.ts").MaterializationDiagnostic[] = [];
+    const manifest = materializeCodexPlugin({
+      spec,
+      outDir,
+      strict: false,
+      onDiagnostic: (d) => diagnostics.push(d),
+    });
+
+    expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_AUTHORITY" && d.severity === "error")).toBe(true);
+    expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_EVENT" && d.severity === "warning")).toBe(true);
+    expect(manifest.packageName).toBe("@gonk/codex-comms");
+    const pluginJson = JSON.parse(
+      readFileSync(join(outDir, ".codex-plugin", "plugin.json"), "utf8"),
+    );
+    expect(pluginJson).toMatchObject({
+      name: "codex-comms",
+      version: "2.0.0",
+      author: { name: "Gonk Team", url: "https://example.com" },
+      homepage: "https://example.com/comms",
+      repository: "https://github.com/example/comms.git",
+      skills: "./skills/",
+      mcpServers: "./.mcp.json",
+      hooks: "./hooks/hooks.json",
+    });
+
+    const mcp = JSON.parse(readFileSync(join(outDir, ".mcp.json"), "utf8"));
+    expect(mcp.mcpServers["gonk-comms"]).toEqual({
+      url: "https://comms.example.com/mcp",
+      bearer_token_env_var: "COMMS_TOKEN",
+    });
+
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    expect(Object.keys(hooks.hooks).sort()).toEqual(["PostToolUse", "SessionStart"]);
+    expect(hooks.hooks.SessionStart[0].hooks[0].timeout).toBe(10);
+    expect(hooks.hooks.PostToolUse[0].matcher).toBe("Bash");
   });
 });
 

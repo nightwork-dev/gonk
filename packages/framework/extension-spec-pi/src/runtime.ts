@@ -181,7 +181,7 @@ export function registerSpecExtension(opts: RegisterSpecOptions): () => void {
     for (const [event, handler] of Object.entries(spec.hooks)) {
       const piHandler: PiHookHandler = async (ev, piCtx) => {
         if (event === "tool_complete" && isNestedToolCall(ev)) return;
-        await handler(ev, piCtx);
+        return await handler(ev, piCtx);
       };
       pi.on(SPEC_TO_PI_EVENT[event] ?? event, piHandler);
     }

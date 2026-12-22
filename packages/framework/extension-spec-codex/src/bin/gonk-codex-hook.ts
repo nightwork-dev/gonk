@@ -1,13 +1,8 @@
 #!/usr/bin/env node
+import { readStdinJson } from "@gonk/extension-spec/node";
+
 import { dispatchCodexHook } from "../run-hook.ts";
 import type { CodexHookPlacementAuthorization } from "../types.ts";
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 async function main(): Promise<void> {
   const specId = process.argv[2];
@@ -20,13 +15,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  let payload: unknown = {};
-  try {
-    const raw = await readStdin();
-    if (raw.trim()) payload = JSON.parse(raw);
-  } catch {
-    // Malformed host input fails soft and remains non-mutating.
-  }
+  const payload = await readStdinJson();
 
   try {
     const out = await dispatchCodexHook({
@@ -38,7 +27,9 @@ async function main(): Promise<void> {
     });
     process.stdout.write(JSON.stringify(out));
   } catch (error) {
-    process.stderr.write(`[gonk-codex-hook] ${error instanceof Error ? error.stack : String(error)}\n`);
+    process.stderr.write(
+      `[gonk-codex-hook] ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+    );
     process.stdout.write("{}");
   }
 }

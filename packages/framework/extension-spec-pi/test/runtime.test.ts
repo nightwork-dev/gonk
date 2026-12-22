@@ -151,4 +151,37 @@ describe("registerSpecExtension lifecycle mapping", () => {
 
     expect(seen).toEqual(["call-1"]);
   });
+
+  it("forwards return values from enforcing and result-chaining hooks", async () => {
+    const on = vi.fn();
+    const spec: ExtensionSpec = {
+      id: "enforcing-test",
+      description: "enforcing hooks",
+      hooks: {
+        before_agent_start: (event) => ({
+          systemPrompt: `${(event as { systemPrompt: string }).systemPrompt}\n+persona`,
+        }),
+        tool_call: async () => ({ block: true, reason: "blocked by policy" }),
+      },
+    };
+
+    registerSpecExtension({
+      pi: { on, registerTool: vi.fn(), registerCommand: vi.fn() },
+      scope: new MemoryScopeStore(),
+      auth: ownerPrincipal({ USER: "extension-spec-pi-runtime-test" }),
+      security: { approvalMode: "bypass" },
+      spec,
+    });
+
+    const beforeStart = on.mock.calls.find(([event]) => event === "before_agent_start")![1];
+    await expect(beforeStart({ systemPrompt: "base" }, {})).resolves.toEqual({
+      systemPrompt: "base\n+persona",
+    });
+
+    const toolCall = on.mock.calls.find(([event]) => event === "tool_call")![1];
+    await expect(toolCall({ toolName: "bash" }, {})).resolves.toEqual({
+      block: true,
+      reason: "blocked by policy",
+    });
+  });
 });

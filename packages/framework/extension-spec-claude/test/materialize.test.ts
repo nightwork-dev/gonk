@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -404,6 +404,144 @@ describe("mcpServerEntry", () => {
       readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
     ) as { mcpServers?: string };
     expect(pluginJson.mcpServers).toBeUndefined();
+  });
+
+  it("supports Streamable HTTP McpServerEntry with bearerTokenEnvVar and mcpServers maps", () => {
+    const spec = buildFixtureSpec();
+    materializeClaudePlugin({
+      spec,
+      outDir,
+      mcpServerEntry: {
+        transport: "http",
+        url: "https://mcp.example.com/rpc",
+        bearerTokenEnvVar: "GONK_MCP_TOKEN",
+        headers: { "X-Client": "claude" },
+      },
+      mcpServers: {
+        extra: {
+          command: "node",
+          args: ["${CLAUDE_PLUGIN_ROOT}/dist/extra.mjs"],
+        },
+      },
+    });
+
+    const parsed = JSON.parse(readFileSync(join(outDir, ".mcp.json"), "utf8")) as {
+      mcpServers: Record<string, Record<string, unknown>>;
+    };
+    expect(parsed.mcpServers[spec.id]).toEqual({
+      type: "http",
+      url: "https://mcp.example.com/rpc",
+      headers: {
+        "X-Client": "claude",
+        Authorization: "Bearer ${GONK_MCP_TOKEN}",
+      },
+    });
+    expect(parsed.mcpServers.extra).toEqual({
+      command: "node",
+      args: ["${CLAUDE_PLUGIN_ROOT}/dist/extra.mjs"],
+    });
+  });
+
+  it("materializes canonical skills directories and inline skills and sweeps removed skills", () => {
+    const srcRoot = mkdtempSync(join(tmpdir(), "claude-skill-src-"));
+    try {
+      const skillDir = join(srcRoot, "gonk-comms");
+      mkdirSync(join(skillDir, "references"), { recursive: true });
+      writeFileSync(
+        join(skillDir, "SKILL.md"),
+        "---\nname: gonk-comms\ndescription: Comms\n---\n# Comms\n",
+      );
+      writeFileSync(join(skillDir, "references", "guide.md"), "Guide\n");
+
+      const spec = buildFixtureSpec();
+      const manifest = materializeClaudePlugin({
+        spec,
+        outDir,
+        skills: [
+          { kind: "directory", dir: skillDir },
+          { kind: "inline", name: "gonk-inline", description: "Inline: demo", body: "# Inline" },
+        ],
+      });
+
+      const pluginJson = JSON.parse(
+        readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
+      );
+      expect(pluginJson.skills).toBe("./skills/");
+      expect(manifest.written).toContain("skills/gonk-comms/SKILL.md");
+      expect(manifest.written).toContain("skills/gonk-comms/references/guide.md");
+      expect(manifest.written).toContain("skills/gonk-inline/SKILL.md");
+      expect(readFileSync(join(outDir, "skills/gonk-inline/SKILL.md"), "utf8")).toContain(
+        'description: "Inline: demo"',
+      );
+
+      // Re-materialize without skills -> swept
+      materializeClaudePlugin({ spec, outDir });
+      expect(existsSync(join(outDir, "skills", "gonk-comms", "SKILL.md"))).toBe(false);
+      expect(existsSync(join(outDir, "skills", "gonk-inline", "SKILL.md"))).toBe(false);
+    } finally {
+      rmSync(srcRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("supports hookRunnerPath (and rejects shell metacharacters) and declarative PluginSpec", () => {
+    expect(() =>
+      materializeClaudePlugin({
+        spec: buildFixtureSpec(),
+        outDir,
+        hookRunnerPath: "dist/runner$(evil).mjs",
+      }),
+    ).toThrow(/disallowed shell characters/);
+
+    materializeClaudePlugin({
+      spec: {
+        id: "comms",
+        name: "@gonk/claude-comms",
+        version: "1.5.0",
+        description: "Cross-harness messaging.",
+        mcpServers: {
+          comms: { transport: "http", url: "https://comms.example.com/mcp" },
+        },
+        skills: [
+          { kind: "inline", name: "gonk-comms", description: "Comms skill", body: "# Comms" },
+        ],
+        hooks: [
+          { event: "session_start", authority: "boundary-context", timeoutSeconds: 8 },
+          { event: "before_tool", authority: "enforcing", matcher: "Bash" },
+          { event: "before_model_call", authority: "side-effect" }, // unsupported: skipped
+        ],
+      },
+      outDir,
+      hookRunnerPath: "./dist/hook-runner.mjs",
+    });
+
+    const pluginJson = JSON.parse(
+      readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
+    );
+    expect(pluginJson).toEqual({
+      name: "@gonk/claude-comms",
+      version: "1.5.0",
+      description: "Cross-harness messaging.",
+      skills: "./skills/",
+      mcpServers: "./.mcp.json",
+    });
+
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    expect(Object.keys(hooks.hooks).sort()).toEqual(["PreToolUse", "SessionStart"]);
+    expect(hooks.hooks.SessionStart[0].hooks[0]).toEqual({
+      type: "command",
+      command: 'node "${CLAUDE_PLUGIN_ROOT}/dist/hook-runner.mjs" \'comms\' \'session_start\' \'boundary-context\'',
+      timeout: 8,
+    });
+    expect(hooks.hooks.PreToolUse[0]).toEqual({
+      matcher: "Bash",
+      hooks: [
+        {
+          type: "command",
+          command: 'node "${CLAUDE_PLUGIN_ROOT}/dist/hook-runner.mjs" \'comms\' \'before_tool\' \'enforcing\'',
+          timeout: 5,
+        },
+      ],
+    });
   });
 });
 

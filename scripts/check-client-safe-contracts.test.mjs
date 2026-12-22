@@ -17,7 +17,7 @@ test("the real client-safe contracts manifest compiles clean against a browser-l
 
 test("CONTRACTS_MANIFEST names every entry the story requires", () => {
   const names = CONTRACTS_MANIFEST.map((entry) => entry.pkg).sort();
-  assert.deepEqual(names, ["@gonk/auth", "@gonk/context", "@gonk/tool-registry"]);
+  assert.deepEqual(names, ["@gonk/auth", "@gonk/context", "@gonk/extension-spec", "@gonk/tool-registry"]);
 });
 
 // The negative case: prove the check FAILS the moment a Node built-in shows
