@@ -6,6 +6,7 @@ import { InMemoryKv, type SyncStore } from "@mirk/store";
 import { SqliteAdapter } from "@mirk/store/sqlite";
 import type { VectorStore } from "@mirk/store/vector";
 
+import { formatBackupPath } from "./format-upgrade.ts";
 import { bindGonkSyncState, type GonkSyncState, type GonkSyncStateSource, type GonkSyncStateTier } from "./state.ts";
 
 export type LegacyStorageLayout = "memory" | "pi-flat" | "pi-tiered" | "skills";
@@ -98,7 +99,7 @@ export function acquireHostStorage<Consumer extends string>(options: AcquireHost
     if (leased) return leased.adapter;
     let entry = entries.get(path);
     if (!entry) {
-      entry = { adapter: new SqliteAdapter({ path }), leases: 0 };
+      entry = { adapter: new SqliteAdapter({ path, backupPath: formatBackupPath(path) }), leases: 0 };
       entries.set(path, entry);
     }
     entry.leases += 1;

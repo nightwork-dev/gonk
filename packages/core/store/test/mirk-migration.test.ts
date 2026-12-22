@@ -133,7 +133,6 @@ describe("explicit legacy FsStoreBackend importer", () => {
     const before = inspectLegacyFsSource(sourceDir);
     const adapter = new SqliteAdapter({
       path: destinationPath,
-      dimensions: 3,
     });
 
     try {
@@ -278,7 +277,6 @@ describe("explicit legacy FsStoreBackend importer", () => {
     const before = inspectLegacyFsSource(sourceDir);
     const adapter = new SqliteAdapter({
       path: destinationPath,
-      dimensions: 3,
     });
     adapter.kv.set("kv.plain", { conflicting: true });
 
@@ -421,7 +419,6 @@ describe("explicit legacy FsStoreBackend importer", () => {
     seedLegacyFsNamespace();
     const adapter = new SqliteAdapter({
       path: destinationPath,
-      dimensions: 3,
     });
     const bound = destination(adapter);
     try {
@@ -475,7 +472,6 @@ describe("explicit legacy FsStoreBackend importer", () => {
     seedLegacyFsNamespace();
     let adapter = new SqliteAdapter({
       path: destinationPath,
-      dimensions: 3,
     });
     const failingKv = new Proxy(adapter.kv, {
       get(target, property) {
@@ -518,7 +514,6 @@ describe("explicit legacy FsStoreBackend importer", () => {
       adapter.close();
       adapter = new SqliteAdapter({
         path: destinationPath,
-        dimensions: 3,
       });
       const retry = importLegacyFsStore({
         ...common,

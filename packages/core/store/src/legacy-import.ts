@@ -25,6 +25,8 @@ export const LEGACY_LOG_COLLECTION = "log";
 export const LEGACY_META_COLLECTION = "meta";
 export const LEGACY_TTL_COLLECTION = "legacy-kv-ttl";
 export const LEGACY_VECTOR_COLLECTION = "vectors";
+/** Vector space the importer writes to, declared on the first import. */
+export const LEGACY_VECTOR_SPACE = "default";
 export const LEGACY_IMPORT_RECEIPT_PREFIX = "legacy-fs-import-v1";
 export const LEGACY_NEXT_LOG_OFFSET_ID = "nextLogOffset";
 
@@ -264,9 +266,10 @@ export function importLegacyFsStore(options: ImportLegacyFsStoreOptions): Legacy
       );
     }
     const dimensions = source.vectors[0]!.vector.length;
-    if (vector.meta.dimensions !== dimensions) {
+    const space = vector.listSpaces().find(({ name }) => name === LEGACY_VECTOR_SPACE);
+    if (space && space.dimensions !== dimensions) {
       throw new Error(
-        `Legacy vector dimensions ${dimensions} do not match destination dimensions ${vector.meta.dimensions}`,
+        `Legacy vector dimensions ${dimensions} do not match destination dimensions ${space.dimensions}`,
       );
     }
     preflightVectors(source.vectors, vector, pending, counts.vector, conflicts);
@@ -780,7 +783,7 @@ function preflightVectors(
     }
     const normalized = {
       id: existing.id,
-      vector: Array.from(existing.vector),
+      vector: Array.from(existing.vectors[LEGACY_VECTOR_SPACE] ?? []),
       metadata: existing.metadata ?? {},
     };
     if (
@@ -840,10 +843,13 @@ function writePending(
   if (pending.vectors.length > 0 && !vector) {
     throw new Error("Legacy vector destination disappeared after preflight");
   }
+  if (pending.vectors.length > 0) {
+    vector!.ensureSpace(LEGACY_VECTOR_SPACE, { dimensions: pending.vectors[0]!.vector.length });
+  }
   for (const candidate of pending.vectors) {
     vector!.upsert(LEGACY_VECTOR_COLLECTION, {
       id: candidate.id,
-      vector: Float32Array.from(candidate.vector),
+      vectors: { [LEGACY_VECTOR_SPACE]: Float32Array.from(candidate.vector) },
       metadata: candidate.metadata,
     });
     counts.vector.written++;

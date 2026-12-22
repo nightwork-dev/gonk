@@ -2,9 +2,11 @@ import { namespaceStore } from "@mirk/store";
 import type { SyncStore } from "@mirk/store";
 import type {
   VectorDocument,
+  VectorQuery,
   VectorSearchOptions,
   VectorSearchResult,
-  Vector,
+  VectorSpace,
+  VectorSpaceOptions,
   VectorStore,
 } from "@mirk/store/vector";
 import type { ScopeName, ScopeStore } from "@gonk/scope";
@@ -186,9 +188,18 @@ function scopedCollection(namespace: string, collection: string): string {
   return `${namespace}${NAMESPACE_SEPARATOR}${collection}`;
 }
 
+/** Namespace collections only. Vector spaces keep the name the caller gives
+ * them: a space is a definition (name and dimensions) shared by one store, and
+ * vectors from before named spaces are in the store-wide space `default`. */
 function namespaceVectorStore(base: VectorStore, namespace: string): VectorStore {
   return {
     meta: base.meta,
+    ensureSpace(name: string, options: VectorSpaceOptions): void {
+      base.ensureSpace(name, options);
+    },
+    listSpaces(): VectorSpace[] {
+      return base.listSpaces();
+    },
     upsert<M extends Record<string, unknown>>(collection: string, doc: VectorDocument<M>): void {
       base.upsert(scopedCollection(namespace, collection), doc);
     },
@@ -212,7 +223,7 @@ function namespaceVectorStore(base: VectorStore, namespace: string): VectorStore
     },
     search<M extends Record<string, unknown>>(
       collection: string,
-      query: Vector,
+      query: VectorQuery,
       opts?: VectorSearchOptions,
     ): VectorSearchResult<M>[] {
       return base.search(scopedCollection(namespace, collection), query, opts);

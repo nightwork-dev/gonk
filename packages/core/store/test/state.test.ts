@@ -19,7 +19,7 @@ describe("bindGonkSyncState", () => {
   it("binds the same Mirk in-memory ports with isolated logical namespaces", () => {
     const scope = new MemoryScopeStore();
     const kv = new InMemoryKv();
-    const vector = new InMemoryVectorStore({ dimensions: 2 });
+    const vector = new InMemoryVectorStore();
     const state = bindGonkSyncState(scope, {
       kv: () => kv,
       vector: () => vector,
@@ -33,9 +33,10 @@ describe("bindGonkSyncState", () => {
     expect(state.at("project").kv("jobs")).not.toBe(jobs);
 
     const embeddings = state.vector("memory");
+    embeddings.ensureSpace("text", { dimensions: 2 });
     embeddings.upsert("recall", {
       id: "one",
-      vector: Float32Array.from([1, 0]),
+      vectors: { text: Float32Array.from([1, 0]) },
       metadata: { source: "test" },
     });
     expect(embeddings.count("recall")).toBe(1);
@@ -54,7 +55,7 @@ describe("bindGonkSyncState", () => {
     const root = mkdtempSync(join(tmpdir(), "gonk-state-sqlite-"));
     roots.push(root);
     const path = join(root, "state.db");
-    const adapter = new SqliteAdapter({ path, dimensions: 2 });
+    const adapter = new SqliteAdapter({ path });
     const scope = new MemoryScopeStore();
     const state = bindGonkSyncState(scope, {
       kv: () => adapter.kv,
@@ -62,20 +63,24 @@ describe("bindGonkSyncState", () => {
     }, { defaultTier: "project" });
 
     state.kv("jobs").set("attempt-1", { done: true });
+    state.vector("memory").ensureSpace("text", { dimensions: 2 });
     state.vector("memory").upsert("embeddings", {
       id: "one",
-      vector: Float32Array.from([1, 0]),
+      vectors: { text: Float32Array.from([1, 0]) },
       metadata: { source: "sqlite" },
     });
     adapter.close();
 
-    const reopened = new SqliteAdapter({ path, dimensions: 2 });
+    const reopened = new SqliteAdapter({ path });
     const restored = bindGonkSyncState(scope, {
       kv: () => reopened.kv,
       vector: () => reopened.vector,
     }, { defaultTier: "project" });
     expect(restored.kv("jobs").get<{ done: boolean }>("attempt-1")).toEqual({ done: true });
     expect(restored.vector("memory").count("embeddings")).toBe(1);
+    expect(
+      restored.vector("memory").search("embeddings", { space: "text", vector: Float32Array.from([1, 0]) })[0]?.id,
+    ).toBe("one");
     reopened.close();
   });
 });

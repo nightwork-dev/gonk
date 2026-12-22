@@ -6,6 +6,7 @@ import type { SyncStore } from "@mirk/store";
 import type { VectorStore as MirkVectorStore } from "@mirk/store/vector";
 
 import { resolveStoreDir } from "./factory.ts";
+import { formatBackupPath } from "./format-upgrade.ts";
 import type {
   BackendFactory,
   BlobPutOptions,
@@ -50,6 +51,8 @@ const BLOBS_COLLECTION = "blobs";
 const LOG_COLLECTION = "log";
 const META_COLLECTION = "meta";
 const VECTOR_COLLECTION = "vectors";
+/** The space Mirk moves a file's unnamed vectors into when it upgrades it. */
+const VECTOR_SPACE = "default";
 const NEXT_LOG_OFFSET_ID = "nextLogOffset";
 
 interface BlobRecord {
@@ -76,16 +79,12 @@ export class MirkStoreBackend implements StoreBackend {
   readonly dbPath: string;
   private readonly adapter: SqliteAdapterInstance;
   private readonly kv: SyncStore;
-  private vectorFacet: MirkVectorStore | undefined;
 
   constructor(dir: string) {
     ensureSubstrateDir(dir);
     this.dbPath = join(dir, DB_FILE);
-    this.adapter = new SqliteAdapter({ path: this.dbPath });
+    this.adapter = new SqliteAdapter({ path: this.dbPath, backupPath: formatBackupPath(this.dbPath) });
     this.kv = this.adapter.kv;
-    if (this.vectorFacet || this.adapter.vector.meta.dimensions > 0) {
-      this.vectorFacet = this.currentVectorFacet();
-    }
   }
 
   close(): void {
@@ -184,7 +183,7 @@ export class MirkStoreBackend implements StoreBackend {
     const facet = this.ensureVectorFacet(vector.length);
     facet.upsert(VECTOR_COLLECTION, {
       id: entry.id,
-      vector,
+      vectors: { [VECTOR_SPACE]: vector },
       metadata: entry.meta ?? {},
     });
   }
@@ -198,9 +197,11 @@ export class MirkStoreBackend implements StoreBackend {
     if (count === 0) return [];
 
     const topK = filter ? count : k;
-    const results = facet.search<Record<string, unknown>>(VECTOR_COLLECTION, Float32Array.from(query), {
-      topK,
-    });
+    const results = facet.search<Record<string, unknown>>(
+      VECTOR_COLLECTION,
+      { space: VECTOR_SPACE, vector: Float32Array.from(query) },
+      { topK },
+    );
     const filtered = filter
       ? results.filter((match) => filter(match.metadata ?? {})).slice(0, k)
       : results;
@@ -215,27 +216,17 @@ export class MirkStoreBackend implements StoreBackend {
     this.currentVectorFacet()?.remove(VECTOR_COLLECTION, id);
   }
 
+  /** The vector facet once a first write has declared the space, else undefined. */
   private currentVectorFacet(): MirkVectorStore | undefined {
-    if (this.vectorFacet) return this.vectorFacet;
-    if (this.adapter.vector.meta.dimensions > 0) {
-      this.vectorFacet = this.adapter.vector;
-      return this.vectorFacet;
-    }
-    return undefined;
+    const facet = this.adapter.vector;
+    return facet.listSpaces().some((space) => space.name === VECTOR_SPACE) ? facet : undefined;
   }
 
   private ensureVectorFacet(dimensions: number): MirkVectorStore {
     const existing = this.currentVectorFacet();
     if (existing) return existing;
-
-    const db = (this.adapter as unknown as { db: unknown }).db;
-    const adapterWithDimensions = new SqliteAdapter({
-      path: this.dbPath,
-      db: db as never,
-      dimensions,
-    });
-    this.vectorFacet = adapterWithDimensions.vector;
-    return this.vectorFacet;
+    this.adapter.vector.ensureSpace(VECTOR_SPACE, { dimensions });
+    return this.adapter.vector;
   }
 
   private nextLogOffset(): number {
