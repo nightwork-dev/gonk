@@ -15,12 +15,12 @@ describe("serveMcpStdio", () => {
     await writeFile(join(root, "check-connection", "SKILL.md"), manifest);
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: ["--experimental-transform-types", "--input-type=module", "--eval", `
+      args: ["--input-type=module", "--eval", `
         import { ownerPrincipal } from "@gonk/auth";
         import { createBundledSkillToolDefinitions } from "@gonk/skills/bundled";
-        import { loadMcpBundledSkills } from "./src/index.ts";
+        import { loadMcpBundledSkills } from "./dist/index.js";
         import { passthrough, ToolRegistry } from "@gonk/tool-registry";
-        import { serveMcpStdio } from "./src/stdio.ts";
+        import { serveMcpStdio } from "./dist/stdio.js";
 
         const source = new ToolRegistry({ instructions: ${JSON.stringify(instructions)} });
         source.register({
