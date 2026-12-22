@@ -3,7 +3,7 @@ import type { HostHookEventDescriptor } from "@gonk/extension-spec/plugin";
 
 import type { ClaudeHookEvent } from "./types.ts";
 
-/** Claude's capability profile (GR-85 Half A).
+/** Claude's capability profile.
  *
  *  - `enforcement: "enforcing"` — Claude Code's native hook protocol lets a
  *    hook veto `Stop`, `UserPromptSubmit`, and `PostToolUse` with top-level

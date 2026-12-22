@@ -76,6 +76,7 @@ describe("toDurableExtension", () => {
     const { result } = call({
       handler: async function* (): AsyncIterable<ToolEvent> {
         yield { type: "error", code: "NOT_FOUND", message: "No such note." };
+        yield { type: "result", data: "partial" };
       } as ToolDefinition["handler"],
     });
     expect(await result).toMatchObject({

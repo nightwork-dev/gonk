@@ -1,6 +1,6 @@
 {
   "name": "@gonk/extension-spec-antigravity",
-  "version": "0.13.6",
+  "version": "0.14.0",
   "type": "module",
   "description": "Antigravity materializer, bundled ESM hook runtime, conversation identity resolver, placement resolver, and host storage binding for @gonk/extension-spec.",
   "exports": {

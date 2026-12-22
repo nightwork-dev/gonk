@@ -2,6 +2,10 @@
 
 Antigravity host adapter for `@gonk/extension-spec` — materializes a declarative `PluginSpec` into Antigravity's native root-level plugin layout, runs bundled ESM lifecycle hooks with camelCase stdin/stdout translation, resolves conversation/workspace identity across hooks and MCP, and binds shared Gonk host storage.
 
+```sh
+npm install @gonk/extension-spec-antigravity @gonk/extension-spec
+```
+
 ## What it materializes
 
 Native Antigravity plugins place `plugin.json`, `mcp_config.json`, and `hooks.json` directly at the plugin root:

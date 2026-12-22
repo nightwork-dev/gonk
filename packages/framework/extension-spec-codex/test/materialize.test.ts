@@ -511,4 +511,22 @@ describe("unmaterializeCodexPlugin", () => {
     expect(existsSync(foreign)).toBe(true);
     expect(existsSync(join(outDir, ".codex-plugin", "plugin.json"))).toBe(false);
   });
+
+  it("reports a hook the default mapping leaves out, and refuses it in strict mode", () => {
+    const outDir = mkdtempSync(join(tmpdir(), "codex-unplaced-"));
+    mkdirSync(join(outDir, "dist"));
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "");
+    const spec = {
+      id: "guard",
+      description: "Guard",
+      hooks: { before_tool: () => {}, session_start: () => {} },
+    };
+    const reported: string[] = [];
+    const opts = { spec, outDir, onDiagnostic: (d: { message: string }) => reported.push(d.message) };
+    materializeCodexPlugin(opts);
+    expect(reported).toHaveLength(1);
+    expect(reported[0]).toContain("'before_tool'");
+    expect(() => materializeCodexPlugin({ ...opts, strict: true })).toThrow(/before_tool/);
+    rmSync(outDir, { recursive: true, force: true });
+  });
 });

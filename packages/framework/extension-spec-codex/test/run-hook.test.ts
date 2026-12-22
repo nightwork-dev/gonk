@@ -110,6 +110,14 @@ describe("runCodexHook enforcing hooks", () => {
     });
   });
 
+  it("refuses a prompt that needs the user's approval", async () => {
+    expect(await ask("UserPromptSubmit", { decision: "ask", reason: "Deploys." })).toEqual({
+      decision: "block",
+      reason: "Needs the user's approval. Deploys.",
+    });
+    expect(await ask("PostToolUse", { decision: "ask" })).toEqual({});
+  });
+
   it("blocks a prompt or a tool result", async () => {
     for (const event of ["UserPromptSubmit", "PostToolUse"] as const) {
       expect(await ask(event, { decision: "deny", reason: "No." })).toEqual({

@@ -1,6 +1,6 @@
 {
   "name": "@gonk/retrieval",
-  "version": "0.13.6",
+  "version": "0.14.0",
   "type": "module",
   "description": "Authorized source discovery, immutable lexical indexing, search, resolution, citations, and redacted retrieval receipts.",
   "exports": {

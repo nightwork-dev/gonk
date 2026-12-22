@@ -23,7 +23,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import { safeJoin } from "@gonk/utils/path";
 
-import type { MaterializationManifest, PluginSkillSource } from "./plugin.ts";
+import type { MaterializationDiagnostic, MaterializationManifest, PluginSkillSource } from "./plugin.ts";
 
 // =============================================================================
 // Constants & validation
@@ -345,6 +345,24 @@ export interface SweepOwnership {
   readonly ownedRootFiles: ReadonlySet<string>;
 }
 
+/** Report hooks the default mapping has no host event for. A custom mapping
+ *  that returns nothing has decided to leave the hook out. */
+export function reportUnplacedHooks(
+  host: string,
+  specEvents: readonly string[],
+  opts: { onDiagnostic?: (diagnostic: MaterializationDiagnostic) => void; strict?: boolean },
+): void {
+  for (const specEvent of specEvents) {
+    const diagnostic: MaterializationDiagnostic = {
+      severity: "warning",
+      code: "UNSUPPORTED_HOOK_EVENT",
+      message: `The '${specEvent}' hook will not run: the default ${host} mapping has no event for it. Pass 'hookPlacement' or declare the hook in a PluginSpec.`,
+    };
+    opts.onDiagnostic?.(diagnostic);
+    if (opts.strict === true) throw new Error(diagnostic.message);
+  }
+}
+
 export function sweepObsoleteFiles(args: {
   readonly pluginRoot: string;
   readonly previous: ReadonlySet<string>;
@@ -352,6 +370,10 @@ export function sweepObsoleteFiles(args: {
   readonly ownership: SweepOwnership;
 }): void {
   const root = resolve(args.pluginRoot);
+  // After a rename that only changes case, both names reach one file here.
+  const currentFiles = new Set(
+    [...args.current].map((rel) => fileIdentity(join(root, rel))).filter(Boolean),
+  );
   for (const rel of args.previous) {
     if (args.current.has(rel) || rel === MATERIALIZE_MANIFEST_FILE) continue;
     if (!isOwnedPath(rel, args.ownership)) continue;
@@ -362,7 +384,11 @@ export function sweepObsoleteFiles(args: {
       continue;
     }
     try {
-      if (existsSync(abs) && !lstatSync(abs).isSymbolicLink()) {
+      if (
+        existsSync(abs) &&
+        !lstatSync(abs).isSymbolicLink() &&
+        !currentFiles.has(fileIdentity(abs))
+      ) {
         rmSync(abs);
       }
     } catch {
@@ -370,6 +396,11 @@ export function sweepObsoleteFiles(args: {
     }
     pruneEmptyParents(root, dirname(abs));
   }
+}
+
+function fileIdentity(path: string): string | undefined {
+  const stat = safeLstat(path);
+  return stat ? `${stat.dev}:${stat.ino}` : undefined;
 }
 
 export function finalizeMaterialization(args: {

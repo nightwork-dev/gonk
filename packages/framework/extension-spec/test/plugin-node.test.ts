@@ -277,4 +277,24 @@ describe("@gonk/extension-spec/plugin & /node", () => {
     expect(joinAndCapContext(["  hello ", "", "world"], 100)).toBe("hello\n\nworld");
     expect(() => joinAndCapContext(["123456"], 5)).toThrow(/exceeds 5 characters/);
   });
+
+  it("keeps a file after a rename that only changes case", () => {
+    const pluginRoot = makeTempDir("case-rename-");
+    const write = (file: string) => {
+      const previous = readPreviousWrittenPaths(pluginRoot);
+      const buffer = new PluginWriteBuffer(pluginRoot);
+      buffer.writeText(join("skills", file), file);
+      finalizeMaterialization({
+        pluginRoot,
+        specId: "s",
+        packageName: "s",
+        buffer,
+        previous,
+        ownership: { ownedDirs: new Set(["skills"]), ownedRootFiles: new Set() },
+      });
+    };
+    write("Ref.md");
+    write("ref.md");
+    expect(readFileSync(join(pluginRoot, "skills", "ref.md"), "utf8")).toBe("ref.md");
+  });
 });

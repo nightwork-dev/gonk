@@ -2,6 +2,10 @@
 
 CLI adapter — turns a `ToolRegistry` or `Orchestrator` into a binary where each tool is a subcommand.
 
+```sh
+npm install @gonk/tool-registry-cli @gonk/tool-registry @gonk/auth
+```
+
 ## Argv shapes
 
 ```bash

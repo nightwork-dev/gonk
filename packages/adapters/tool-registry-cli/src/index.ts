@@ -16,7 +16,7 @@ export interface CliAdapterOptions {
   version?: string;
   source: ToolRegistry | Orchestrator;
   /** Principal bound once for every invocation this CLI process makes
-   *  (GR-83: "explicit once, ambient never"). The CLI is a single-human
+   *  ("explicit once, ambient never"). The CLI is a single-human
    *  host — construct with `ownerPrincipal(process.env)` (`@gonk/auth`)
    *  unless the caller has a real transport-authenticated principal. There
    *  is no default: `ToolContext.auth` is required, so core refuses to

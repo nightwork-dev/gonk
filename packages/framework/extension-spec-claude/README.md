@@ -2,6 +2,10 @@
 
 Claude Code materializer, bundled ESM hook runtime, placement resolver, and host storage binding for `@gonk/extension-spec`. Translates either a legacy `ExtensionSpec` or a declarative `PluginSpec` (`@gonk/extension-spec/plugin`) into a Claude Code plugin tree on disk: `.claude-plugin/plugin.json`, `skills/*/SKILL.md`, `hooks/hooks.json`, and `.mcp.json`.
 
+```sh
+npm install @gonk/extension-spec-claude @gonk/extension-spec
+```
+
 ## How Claude Code loads a gonk plugin
 
 Use `resolveClaudePluginPlacement` (`@gonk/extension-spec-claude/placement`) to find the folder Claude Code loads a plugin from, then call `materializeClaudePlugin`. For user scope it is `skills/<pluginId>` under `providerConfigRoot`, `CLAUDE_CONFIG_DIR`, `HOME/.claude` or `~/.claude`. For project scope it is `<workspaceRoot>/.claude/skills/<pluginId>`. Claude Code finds the plugin there at its next start, with no marketplace or install step. A marketplace can also point at any generated folder.

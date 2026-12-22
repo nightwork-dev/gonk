@@ -93,7 +93,7 @@ export interface RegisterGonkToolsOptions {
    *  with a raw Registry, the full list is. */
   source: ToolRegistry | Orchestrator;
   /** Principal bound once for every tool call this extension registration
-   *  makes (GR-83: "explicit once, ambient never"). Pi is a single-human
+   *  makes ("explicit once, ambient never"). Pi is a single-human
    *  host — construct with `ownerPrincipal(process.env)` (`@gonk/auth`)
    *  unless the host has a real transport-authenticated principal. There is
    *  no default: `ToolContext.auth` is required, so core refuses to invoke

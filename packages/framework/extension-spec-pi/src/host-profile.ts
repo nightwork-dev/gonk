@@ -1,6 +1,6 @@
 import type { HostCapabilityProfile } from "@gonk/extension-spec";
 
-/** Pi's capability profile (GR-85 Half A).
+/** Pi's capability profile.
  *
  *  - `enforcement: "enforcing"` — hooks run in-process and their return
  *    value is consumed by the runtime as an authoritative decision, not
@@ -15,7 +15,7 @@ import type { HostCapabilityProfile } from "@gonk/extension-spec";
  *  - `commandSurface: "native"` — `pi.registerCommand` registers a real
  *    pi slash command (see `runtime.ts`'s `registerSpecExtension`).
  *  - `scheduling: "none"` — pi has no host-side cron/schedule primitive;
- *    that lives in `@gonk/jobs` (GR-35), not the pi runtime itself.
+ *    that lives in `@gonk/jobs`, not the pi runtime itself.
  *  - `executionLocality: "in-process"` — extension code runs inside the
  *    pi process; hooks are direct function calls, no subprocess spawn. */
 export const PI_HOST_PROFILE: HostCapabilityProfile = {

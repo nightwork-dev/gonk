@@ -114,6 +114,44 @@ describe("runClaudeHook", () => {
     });
   });
 
+  it("keeps a block when the handler also returns an answer", async () => {
+    for (const decision of ["allow", "ask"]) {
+      const out = await runClaudeHook(
+        {
+          id: "t",
+          description: "t",
+          hooks: {
+            before_tool: (_event, ctx) => {
+              (ctx as ClaudeHookContext).block?.("no");
+              return { decision };
+            },
+          },
+        } as ExtensionSpec,
+        {
+          specEvent: "before_tool",
+          authority: "enforcing",
+          payload: { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: {} },
+        },
+      );
+      expect(out.hookSpecificOutput).toMatchObject({
+        permissionDecision: "deny",
+        permissionDecisionReason: "no",
+      });
+    }
+  });
+
+  it("refuses a prompt that needs the user's approval", async () => {
+    const out = await runClaudeHook(
+      { id: "t", handlers: { user_prompt_submit: () => ({ decision: "ask", reason: "Deploys." }) } },
+      {
+        specEvent: "user_prompt_submit",
+        authority: "enforcing",
+        payload: { hook_event_name: "UserPromptSubmit" },
+      },
+    );
+    expect(out).toEqual({ decision: "block", reason: "Needs the user's approval. Deploys." });
+  });
+
   it("merges an overwrite into the tool's input", async () => {
     const out = await runClaudeHook(
       { id: "t", handlers: { before_tool: () => ({ decision: "allow", overwrite: { limit: 5 } }) } },

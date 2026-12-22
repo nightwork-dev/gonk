@@ -109,7 +109,7 @@ describe("materializeAntigravityPlugin", () => {
     expect(existsSync(join(outDir, "dist", "hook-runner.mjs"))).toBe(true);
   });
 
-  it("reports unsupported enforcing hook bindings and throws in strict mode", () => {
+  it("refuses to leave out an enforcing hook unless the caller opts out", () => {
     const outDir = makeTempDir("agy-strict-");
     const spec: PluginSpec = {
       id: "guard",
@@ -117,10 +117,12 @@ describe("materializeAntigravityPlugin", () => {
       hooks: [{ event: "user_prompt_submit", authority: "enforcing" }],
     };
 
-    const nonStrict = materializeAntigravityPlugin({ spec, outDir });
-    expect(nonStrict.diagnostics.some((d) => d.severity === "error" && d.code === "UNSUPPORTED_HOOK_EVENT")).toBe(true);
+    expect(() => materializeAntigravityPlugin({ spec, outDir })).toThrow(/UNSUPPORTED_HOOK_EVENT/);
+    expect(() => materializeAntigravityPlugin({ spec, outDir, strict: true })).toThrow();
+    expect(existsSync(join(outDir, "plugin.json"))).toBe(false);
 
-    expect(() => materializeAntigravityPlugin({ spec, outDir, strict: true })).toThrow(/strict mode/);
+    const optedOut = materializeAntigravityPlugin({ spec, outDir, strict: false });
+    expect(optedOut.diagnostics.some((d) => d.severity === "error" && d.code === "UNSUPPORTED_HOOK_EVENT")).toBe(true);
   });
 
   it("reports MISSING_HOOK_RUNNER when declared hooks lack a built runner and fails in strict mode without partial writes", () => {

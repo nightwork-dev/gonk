@@ -1,5 +1,11 @@
 # @gonk/scope
 
+## 0.14.0
+
+### Patch Changes
+
+- @gonk/utils@0.14.0
+
 ## 0.13.6
 
 ### Patch Changes

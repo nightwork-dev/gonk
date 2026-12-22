@@ -2,6 +2,10 @@
 
 Declarative extension definition — slash commands, settings, presets, and tools as pure data. Host-agnostic.
 
+```sh
+npm install @gonk/extension-spec
+```
+
 ## Shape
 
 ```ts

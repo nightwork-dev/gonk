@@ -2,6 +2,10 @@
 
 Codex materializer, bundled ESM hook runtime, placement resolver, and host storage binding for `@gonk/extension-spec`. It translates either an `ExtensionSpec` or a declarative `PluginSpec` (`@gonk/extension-spec/plugin`) into a Codex plugin tree on disk: `.codex-plugin/plugin.json`, optional `.mcp.json`, `skills/*/SKILL.md`, optional `hooks/hooks.json`, and `.gonk-materialize.json`.
 
+```sh
+npm install @gonk/extension-spec-codex @gonk/extension-spec
+```
+
 ## How Codex loads a gonk plugin
 
 Use `resolveCodexPluginPlacement` (`@gonk/extension-spec-codex/placement`) to resolve where to write the plugin, for user scope (`providerConfigRoot`, `CODEX_HOME`, shadow `HOME/.codex`, or `~/.codex`) or project scope (`<workspaceRoot>/.codex/plugins/<pluginId>`), then call `materializeCodexPlugin`. Writing the folder does not install it: list it in a marketplace file, then run `codex plugin add <name>@<marketplace>`, and review its hooks with `/hooks`. Ship a folder without symbolic links, because Codex skips every hook of a plugin that holds one. The materializer warns with `SYMLINK_DISABLES_HOOKS`.

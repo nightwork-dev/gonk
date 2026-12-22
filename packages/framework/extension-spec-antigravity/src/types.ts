@@ -212,8 +212,8 @@ export interface MaterializeAntigravityOptions {
   readonly hookGroupName?: string;
   /** Default hook command timeout in seconds. Defaults to `10`. */
   readonly defaultHookTimeoutSeconds?: number;
-  /** When true, throw if materialization produces any `"error"` diagnostic
-   *  (such as an unsupported `enforcing` hook binding). Default `false`. */
+  /** An `enforcing` hook that Antigravity cannot run throws unless this is
+   *  `false`. `true` also throws when the hook runner is not built yet. */
   readonly strict?: boolean;
   /** Optional explicit author override (never hardcoded by core). */
   readonly author?: string | PluginAuthor;

@@ -1,6 +1,6 @@
 import type { HostCapabilityProfile } from "@gonk/extension-spec";
 
-/** Codex's capability profile (GR-85 Half A).
+/** Codex's capability profile.
  *
  *  - `enforcement: "enforcing"` — a hook can refuse a tool call, a prompt or a
  *    tool result, rewrite a tool's input, and keep a turn going. It cannot ask

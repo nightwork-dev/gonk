@@ -3,6 +3,10 @@
 CLI runtime for [`@gonk/extension-spec`](../extension-spec/). Mirror of
 [`@gonk/extension-spec-pi`](../extension-spec-pi/) for the CLI host.
 
+```sh
+npm install @gonk/extension-spec-cli @gonk/extension-spec
+```
+
 ## What it does
 
 - Translates `gonk <ext> <verb> ...` argv into the spec framework's rawArgs

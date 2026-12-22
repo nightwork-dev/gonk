@@ -16,6 +16,7 @@ import {
   shellQuote,
   unmaterializeWithSidecar,
   type SweepOwnership,
+  reportUnplacedHooks,
 } from "@gonk/extension-spec/node";
 import type {
   MaterializationDiagnostic,
@@ -367,6 +368,7 @@ function buildHooksFile(
     opts.hookDispatchBinary ?? 'node "$PLUGIN_ROOT/dist/hook-runner.mjs"';
 
   let anyPlacement = false;
+  const unplaced: string[] = [];
   for (const specEvent of specEvents) {
     const placements = policy({
       specEvent,
@@ -380,10 +382,11 @@ function buildHooksFile(
           placement,
         }),
     });
-    if (placements.length > 0) {
-      anyPlacement = true;
-      break;
-    }
+    if (placements.length > 0) anyPlacement = true;
+    else unplaced.push(specEvent);
+  }
+  if (opts.hookPlacement === undefined) {
+    reportUnplacedHooks("Codex", unplaced, opts);
   }
 
   if (!anyPlacement) {

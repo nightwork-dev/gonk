@@ -2,7 +2,7 @@
  * `toAgentTool` — converts a `@gonk/tool-registry` ToolDefinition into a
  * `pi-agent-core` AgentTool.
  *
- * Routes every execution through `ToolRegistry` so explicit `auth` (GR-83),
+ * Routes every execution through `ToolRegistry` so explicit `auth`,
  * `security` (approval/authorization), Standard Schema validation, receipts,
  * and structured `{ type: "error" }` event surfacing are never bypassed.
  */
@@ -24,7 +24,7 @@ import {
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 
 interface ToAgentToolBaseOptions {
-  /** Principal bound once for every tool call (GR-83: "explicit once, ambient never").
+  /** Principal bound once for every tool call.
    *  Pass `ownerPrincipal(process.env)` (`@gonk/auth`) for a single-human local
    *  host or a transport-authenticated principal. */
   auth: AuthContext;
@@ -47,13 +47,13 @@ export type ToAgentToolOptions = ToAgentToolBaseOptions &
         /** Approval and authorization policy for the isolated `ToolRegistry`
          *  created to execute `tool`. */
         security: ToolRegistrySecurityOptions;
-        registry?: ToolRegistry;
+        registry?: undefined;
       }
     | {
         /** Pre-configured `ToolRegistry` to route execution through. When
          *  `tool` is not yet registered on it, `toAgentTool` registers it. */
         registry: ToolRegistry;
-        security?: ToolRegistrySecurityOptions;
+        security?: undefined;
       }
   );
 
@@ -79,7 +79,7 @@ export function toAgentTool(
 ): AgentTool<any, unknown> {
   if (!opts || !opts.auth) {
     throw new Error(
-      `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry (GR-83). Pass { auth, security } or { auth, registry }.`,
+      `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry. Pass { auth, security } or { auth, registry }.`,
     );
   }
   const inputSchema = resolveInputJsonSchema(tool);
@@ -90,8 +90,16 @@ export function toAgentTool(
 
   let resolvedRegistry: ToolRegistry | undefined = opts.registry;
   if (resolvedRegistry) {
-    if (!resolvedRegistry.has(tool.name)) {
+    if (opts.security !== undefined) {
+      throw new Error(
+        `toAgentTool('${tool.name}') got both \`registry\` and \`security\`. A registry applies its own policy, so pass one of them.`,
+      );
+    }
+    const existing = resolvedRegistry.get(tool.name);
+    if (existing === undefined) {
       resolvedRegistry.register(tool);
+    } else if (existing !== tool) {
+      throw new Error(`toAgentTool('${tool.name}'): the registry holds a different tool with this name.`);
     }
   } else if (opts.security !== undefined) {
     resolvedRegistry = new ToolRegistry({ security: opts.security });

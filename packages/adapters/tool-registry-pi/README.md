@@ -8,16 +8,22 @@ The optional `@earendil-works/pi-agent-core` peer is compatible with the 0.x
 line and Pi 1.x; the adapter's agent-tool conversion is exercised against
 Pi agent core 1.11.0.
 
+```sh
+npm install @gonk/tool-registry-pi @gonk/tool-registry @gonk/auth
+```
+
 ## Usage
 
 ```ts
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";   // user's project
+import { ownerPrincipal } from "@gonk/auth";
 import { registerGonkTools } from "@gonk/tool-registry-pi";
 
 export default function setup(pi: ExtensionAPI) {
   const result = registerGonkTools({
     pi,
     source: orchestrator,
+    auth: ownerPrincipal(process.env),
     scope: scopeStore,             // threaded into ctx.scope for every invocation
     filter: (t) => !t.name.startsWith("internal-"),  // optional
   });

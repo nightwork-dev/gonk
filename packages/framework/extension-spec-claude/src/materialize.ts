@@ -14,6 +14,7 @@ import {
   shellQuote,
   unmaterializeWithSidecar,
   type SweepOwnership,
+  reportUnplacedHooks,
 } from "@gonk/extension-spec/node";
 import type {
   MaterializationDiagnostic,
@@ -341,12 +342,17 @@ function buildHooksFile(
     }
   } else {
     const specEvents = Object.keys(spec.hooks ?? {}).sort();
+    const unplaced: string[] = [];
     for (const specEvent of specEvents) {
       const placements = policy({ specEvent, specId, dispatchBinary });
+      if (placements.length === 0) unplaced.push(specEvent);
       for (const { event, command } of placements) {
         const list = (grouped[event] ??= []);
         list.push({ matcher: "*", hooks: [command] });
       }
+    }
+    if (opts.hookPlacement === undefined) {
+      reportUnplacedHooks("Claude Code", unplaced, opts);
     }
   }
 

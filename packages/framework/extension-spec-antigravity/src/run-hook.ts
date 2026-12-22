@@ -339,9 +339,16 @@ function translateHookOutput(args: {
     let errorUserMessage: string | undefined;
 
     if (authority === "enforcing" && result) {
-      if (result.decision === "terminate") {
+      const refused =
+        result.decision === "terminate" ||
+        result.decision === "deny" ||
+        // Only a tool call can wait for a person here, so the turn stops instead.
+        result.decision === "ask" ||
+        result.decision === "force_ask";
+      if (refused) {
         terminationBehavior = "terminate";
-        if (result.userMessage) errorUserMessage = result.userMessage;
+        errorUserMessage =
+          (result.decision === "terminate" ? result.userMessage : result.reason) || undefined;
       } else if (result.decision === "continue" && event === "PostInvocation") {
         if (
           payload.continuationActive !== true &&
@@ -391,6 +398,12 @@ function translateHookOutput(args: {
 
   if (event === "PreToolUse") {
     if (authority !== "enforcing" || !result) return {};
+    if (result.decision === "terminate") {
+      return {
+        decision: "deny",
+        ...(result.userMessage !== undefined ? { reason: result.userMessage } : {}),
+      };
+    }
     if (
       result.decision === "allow" ||
       result.decision === "deny" ||

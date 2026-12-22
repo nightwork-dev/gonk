@@ -54,6 +54,29 @@ describe("runAntigravityHook", () => {
     });
   });
 
+  it("refuses the call or stops the turn for every refusing answer", async () => {
+    const run = (
+      antigravityEvent: "PreToolUse" | "PreInvocation",
+      result: Awaited<ReturnType<NonNullable<PluginHookRuntime["handlers"]["before_tool"]>>>,
+    ) => {
+      const specEvent = antigravityEvent === "PreToolUse" ? "before_tool" : "before_model_call";
+      return runAntigravityHook(
+        { id: "guard", handlers: { [specEvent]: () => result } },
+        { specId: "guard", specEvent, authority: "enforcing", antigravityEvent, payload: { hookEventName: antigravityEvent } },
+      );
+    };
+    expect(await run("PreToolUse", { decision: "terminate", userMessage: "Stop." })).toEqual({
+      decision: "deny",
+      reason: "Stop.",
+    });
+    for (const decision of ["deny", "ask", "force_ask"] as const) {
+      expect(await run("PreInvocation", { decision, reason: "No." })).toEqual({
+        terminationBehavior: "terminate",
+        injectSteps: [{ errorMessage: { userMessage: "No." } }],
+      });
+    }
+  });
+
   it("clamps side-effect handlers to empty output even if they return a decision", async () => {
     const runtime: PluginHookRuntime = {
       id: "comms",

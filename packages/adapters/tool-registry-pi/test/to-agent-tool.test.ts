@@ -242,4 +242,19 @@ describe("toAgentTool — ToolRegistry execution, security, and error surfacing"
       /requires explicit `security`/,
     );
   });
+
+  it("refuses a registry that would run another tool, or a policy it would ignore", () => {
+    const registry = new ToolRegistry({ security: { approvalMode: "bypass" } });
+    registry.register(makeTool({ name: "same" }));
+    expect(() => toAgentTool(makeTool({ name: "same" }), { auth: OWNER_AUTH, registry })).toThrow(
+      /different tool/,
+    );
+    expect(() =>
+      toAgentTool(makeTool({ name: "other" }), {
+        auth: OWNER_AUTH,
+        registry,
+        security: { approvalMode: "ask" },
+      } as never),
+    ).toThrow(/pass one of them/);
+  });
 });

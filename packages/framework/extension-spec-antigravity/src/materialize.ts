@@ -93,11 +93,15 @@ export function materializeAntigravityPlugin(
   // 2. Build mcp_config.json (stdio and/or Streamable HTTP).
   const mcpConfig = buildMcpConfig(spec.mcpServers, diagnostics);
 
-  if (opts.strict) {
-    const errors = diagnostics.filter((d) => d.severity === "error");
+  if (opts.strict !== false) {
+    // The runner is often bundled after this step, so only `strict: true`
+    // refuses a missing one. A policy that cannot run always stops the build.
+    const errors = diagnostics.filter(
+      (d) => d.severity === "error" && (opts.strict || d.code !== "MISSING_HOOK_RUNNER"),
+    );
     if (errors.length > 0) {
       throw new Error(
-        `Antigravity materialization failed in strict mode for '${spec.id}':\n${errors.map((e) => `- [${e.code}] ${e.message}`).join("\n")}`,
+        `Antigravity materialization failed for '${spec.id}':\n${errors.map((e) => `- [${e.code}] ${e.message}`).join("\n")}`,
       );
     }
   }

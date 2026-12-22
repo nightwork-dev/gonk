@@ -10,14 +10,13 @@ import { shape } from "@gonk/tool-registry/shape";
 export type { ScopeName };
 
 // ── Address ─────────────────────────────────────────────────────────────────
-// Net-new (grounding §0.4): no composite address type exists in gonk. Assembled
-// from host + persona id + ScopeName. There is no flat agentId/peerId.
+// Assembled from host + persona id + ScopeName. There is no flat agentId/peerId.
 
 /** Who a message is from/to. `host` is opaque to @gonk/channel — a transport
- *  interprets it (a websocket URL on the tailnet, a Signal recipient, …). The
+ *  interprets it (a websocket URL, a Signal recipient, …). The
  *  address names *who*; the bus resolves *which* persona via PersonaRegistry. */
 export interface ConnectAddress {
-  /** A tailnet host / node name; "" or "local" = this host. */
+  /** A host or node name; "" or "local" = this host. */
   host: string;
   /** Persona id (PersonaRegistry id), NOT a free agentId. */
   persona: string;

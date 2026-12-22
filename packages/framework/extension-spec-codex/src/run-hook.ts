@@ -384,18 +384,26 @@ function buildEnforcingOutput(
       : {};
   }
 
-  const refused = decision === "deny" || decision === "terminate";
+  // A Codex hook cannot ask, so a call or prompt that needs a person is refused.
+  const asks = (decision === "ask" || decision === "force_ask") && event !== "PostToolUse";
+  const refused = decision === "deny" || decision === "terminate" || asks;
+  const refusal = asks ? `Needs the user's approval. ${given ?? ""}`.trim() : reason;
   const out: CodexEnforcingHookOutput = {};
-  if (event !== "PreToolUse") {
-    if (refused) Object.assign(out, { decision: "block", reason });
-  } else if (refused || decision === "ask" || decision === "force_ask") {
-    // A Codex hook cannot ask, so a call that needs a person is refused.
+  if (refused && event !== "PreToolUse") {
+    Object.assign(out, { decision: "block", reason: refusal });
+  } else if (refused) {
     out.hookSpecificOutput = {
       hookEventName: event,
       permissionDecision: "deny",
-      permissionDecisionReason: refused ? reason : `Needs the user's approval. ${given ?? ""}`.trim(),
+      permissionDecisionReason: refusal,
     };
-  } else if (decision === "allow" && result && "overwrite" in result && result.overwrite) {
+  } else if (
+    event === "PreToolUse" &&
+    decision === "allow" &&
+    result &&
+    "overwrite" in result &&
+    result.overwrite
+  ) {
     out.hookSpecificOutput = {
       hookEventName: event,
       permissionDecision: "allow",

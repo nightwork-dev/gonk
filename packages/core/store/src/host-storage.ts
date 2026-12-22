@@ -226,7 +226,9 @@ function physicalDbPath(requested: string): string {
 }
 
 function registry(): Map<string, PoolEntry> {
-  const symbol = Symbol.for("gonk.host-storage.v1");
+  // One pool per adapter shape. v1 pools hold Mirk 0.14 adapters, whose vectors
+  // have no named spaces.
+  const symbol = Symbol.for("gonk.host-storage.v2");
   const global = globalThis as typeof globalThis & { [key: symbol]: Map<string, PoolEntry> | undefined };
   return global[symbol] ??= new Map();
 }

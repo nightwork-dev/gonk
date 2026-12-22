@@ -2,6 +2,10 @@
 
 Pi runtime that materializes an `ExtensionSpec` into a registered Pi extension — tools, slash command, auto-generated settings TUI, and preset management.
 
+```sh
+npm install @gonk/extension-spec-pi @gonk/extension-spec @gonk/auth
+```
+
 ## Entry point
 
 ```ts

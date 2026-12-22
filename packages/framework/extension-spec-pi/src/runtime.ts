@@ -41,10 +41,9 @@ export interface RegisterSpecOptions {
   pi: PiExtensionAPI;
   /** Bound scope store. Tools, slash command, and TUI all read/write through this. */
   scope: ScopeStore;
-  /** Principal bound once for every tool call this extension makes (GR-83:
-   *  "explicit once, ambient never"). Pi is a single-human host — pass
-   *  `ownerPrincipal(process.env)` (`@gonk/auth`) unless the host has a real
-   *  transport-authenticated principal. There is no default:
+  /** Principal bound once for every tool call this extension makes. Pi is a
+   *  single-human host — pass `ownerPrincipal(process.env)` (`@gonk/auth`)
+   *  unless the host has a real transport-authenticated principal. There is no default:
    *  `ToolContext.auth` is required, so core refuses to invoke without one. */
   auth: AuthContext;
   /** Approval and authorization policy for the internal registry that owns
@@ -253,7 +252,7 @@ async function openSettingsTuiLoop(
 
 /** Default edit flow: free-text via input/editor, fall back to notify for
  *  picker types the consumer didn't override. Consumer extensions
- *  (pi-image, pi-voice) supply richer flows via `editFlow` for model /
+ *  can supply richer flows via `editFlow` for model /
  *  provider / voice pickers, then call `next()` to delegate the rest.
  *
  *  Exported so consumers can call it explicitly inside their own editFlow,

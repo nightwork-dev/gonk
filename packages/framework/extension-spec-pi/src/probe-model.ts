@@ -14,7 +14,7 @@ export interface PiModelProbe {
  *  undefined when absent or partial — CLI/MCP hosts, or before Pi has resolved a
  *  model. The single home for the probe the runtime-surfacing consumers share
  *  (pi-introspect's harness_status, pi-persona's substrate line). Does NOT read
- *  `modelRegistry` — aux-LLM consumers (curator/rlm/reflector) need that and
+ *  `modelRegistry` — aux-LLM consumers need that and
  *  keep their own `AuxModelContext` probe. */
 export function probePiModel(ctx: unknown): PiModelProbe | undefined {
   if (!ctx || typeof ctx !== "object") return undefined;

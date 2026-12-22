@@ -111,6 +111,7 @@ function toDurableTool(tool: ToolDefinition, options: DurableExtensionOptions): 
       let result: ToolExecutionResult = {};
       for await (const event of source.invoke(tool.name, args, ctx)) {
         report(event);
+        if (result.isError) continue; // an error is final, as in the Pi adapter
         if (event.type === "result") {
           result = {
             output: renderToolContent(event.display, event.data),

@@ -223,7 +223,8 @@ export async function runClaudeHook(
   }
 
   // Interpret returned enforcement decisions alongside `ctx.block(reason)`.
-  if (allowEnforcing && returned && typeof returned === "object") {
+  // `ctx.block()` wins over anything the handler returns.
+  if (allowEnforcing && !blocked && returned && typeof returned === "object") {
     const decision = (returned as { decision?: unknown }).decision;
     const rawReason =
       (returned as { reason?: unknown; userMessage?: unknown }).reason ??
@@ -246,16 +247,21 @@ export async function runClaudeHook(
         preToolDecision = "ask";
         preToolReason = cleanReason;
       }
-    } else if (!blocked) {
-      if (
-        decision === "block" ||
-        decision === "deny" ||
-        decision === "terminate" ||
-        (decision === "continue" && hookEventName === "Stop")
-      ) {
-        blocked = true;
-        blockReason = cleanReason;
-      }
+    } else if (
+      decision === "block" ||
+      decision === "deny" ||
+      decision === "terminate" ||
+      (decision === "continue" && hookEventName === "Stop")
+    ) {
+      blocked = true;
+      blockReason = cleanReason;
+    } else if (
+      (decision === "ask" || decision === "force_ask") &&
+      hookEventName === "UserPromptSubmit"
+    ) {
+      // Claude Code can only ask about a tool call, so the prompt is refused.
+      blocked = true;
+      blockReason = `Needs the user's approval. ${cleanReason ?? ""}`.trim();
     }
   }
 
