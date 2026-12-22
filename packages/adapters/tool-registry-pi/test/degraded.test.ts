@@ -6,9 +6,10 @@ import type { Logger, ToolDefinition, ToolRegistryOptions } from "@gonk/tool-reg
 import { ToolRegistry } from "@gonk/tool-registry";
 import { ownerPrincipal, type AuthContext } from "@gonk/auth";
 
-import { toAgentTool, resolveAdvertisedDescription } from "../src/to-agent-tool.ts";
 import {
   registerGonkTools,
+  resolveAdvertisedDescription,
+  toAgentTool,
   type PiExtensionAPI,
   type PiToolSpec,
 } from "../src/index.ts";

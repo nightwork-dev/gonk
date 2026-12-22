@@ -6,7 +6,7 @@ The adapter declares **structural types** for the Pi extension API. It does not 
 
 The optional `@earendil-works/pi-agent-core` peer is compatible with the 0.x
 line and Pi 1.x; the adapter's agent-tool conversion is exercised against
-Pi agent core 1.4.0.
+Pi agent core 1.11.0.
 
 ## Usage
 
@@ -33,7 +33,7 @@ Maps `ToolDefinition` → `pi.registerTool({...})`:
 |---|---|
 | `name` | `name` (or `hints.pi.piName`) |
 | `description` | `description` |
-| `inputJsonSchema` | `parameters` (typebox is JSON Schema) |
+| `inputJsonSchema`, or the schema on `input` | `parameters` |
 | `handler` (Promise or AsyncIterable) | `execute(toolCallId, params, signal, onUpdate, ctx)` |
 | `progress` events | `onUpdate({ type: "progress", ... })` |
 | `data` events | `onUpdate({ type: "data", chunk })` |

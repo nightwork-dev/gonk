@@ -18,6 +18,10 @@ interface ExtensionSpec {
 
 The spec is data. A runtime (e.g. `@gonk/extension-spec-pi`) consumes it and wires everything up.
 
+A `PluginSpec` (`@gonk/extension-spec/plugin`) describes a plugin folder the
+same way: MCP servers, skills, rules and hook bindings with a stated authority.
+The Claude Code, Codex and Antigravity packages accept it.
+
 ## Slash commands
 
 A spec declares one command with named subcommands. The runtime auto-injects `set`, `preset`, and `config` subcommands when the corresponding spec sections are present. User-defined verbs in `subcommands` override or extend those.

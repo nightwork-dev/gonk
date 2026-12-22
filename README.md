@@ -40,8 +40,8 @@ The foundation primitives, each its own package, plus an authoring layer on top 
   retained only for the bounded migration release.
 - **Connectivity address & identity** — [`@gonk/channel`](packages/core/channel). The transport-agnostic message contract underneath cross-agent comms and the remote front doors: an address-on-the-message envelope (`persona@host#scope`), a channel registry, and a loopback reference impl.
 - **Time & activity** — [`@gonk/temporal`](packages/core/temporal). The temporal-awareness surface (wall-clock, session elapsed, turn index, idle) plus the periodic-run scheduler and persistent-presence wake/defer policy that every "should this fire now?" decision reads.
-- **Adapters** — [`@gonk/tool-registry-{cli,mcp,pi}`](packages/adapters). Each exposes the *same* registry + orchestrator to a different host, so a capability ships once and surfaces everywhere.
-- **Extension authoring** — [`@gonk/extension-spec`](packages/framework/extension-spec) (+ `-cli` / `-pi` / `-claude` / `-codex`). Declare a whole extension — slash commands, settings UIs, presets, and tools — as host-agnostic data, then materialize it into a CLI extension, a Pi extension, a Claude Code plugin tree, or a Codex plugin tree. Built on the registry and scope primitives above.
+- **Adapters** — [`@gonk/tool-registry-{cli,mcp,pi,pi-durable}`](packages/adapters). Each exposes the *same* registry + orchestrator to a different host, so a capability ships once and surfaces everywhere.
+- **Extension authoring** — [`@gonk/extension-spec`](packages/framework/extension-spec) (+ `-cli` / `-pi` / `-claude` / `-codex` / `-antigravity`). Declare a whole extension — slash commands, settings UIs, presets, and tools — as host-agnostic data, then materialize it into a CLI extension, a Pi extension, or a Claude Code, Codex or Antigravity plugin tree. Built on the registry and scope primitives above.
 
 `@gonk/tool-orchestrator` sits on top of the registry for semantic selection (`find_tools`, `load_tool`, …) when a host carries more tools than it wants visible at once.
 
@@ -74,7 +74,7 @@ scope.resolve("tts.provider");  // → every tier where it is set, most → leas
 
 ## Package reference
 
-Core currently contains **21 publishable packages**. The maintained package
+Core currently contains **22 publishable packages**. The maintained package
 index is [docs/packages.md](docs/packages.md); it records package ownership and
 whether a surface is a contract, projection, or compatibility bridge. See the
 [Core roadmap](docs/roadmap.md) for planned work.
@@ -102,12 +102,13 @@ its config). `@gonk/core` is a convenience barrel over those packages.
 | `@gonk/tool-registry-cli` | Expose a registry/orchestrator over a CLI. |
 | `@gonk/tool-registry-mcp` | Expose a registry/orchestrator over MCP (stdio + `./http`) with both MCP lifecycles, principal-filtered discovery, and registry authorization. |
 | `@gonk/tool-registry-pi` | Adapt registry tools to `@earendil-works/pi-agent-core` AgentTools. |
+| `@gonk/tool-registry-pi-durable` | Run registry tools inside a pi-durable harness, where calls survive a restart. |
 | `@gonk/extension-spec` | Declarative, host-agnostic extension & plugin spec — slash commands, settings, presets, tools, portable hooks, placement contracts, and shared Node materializer kit. |
 | `@gonk/extension-spec-antigravity` | Materialize a PluginSpec into an Antigravity plugin tree (plugin.json, mcp_config.json, hooks.json, skills, rules) with bundled ESM hook runtime, conversation identity, and host storage binding. |
 | `@gonk/extension-spec-cli` | Materialize an ExtensionSpec into a CLI extension (subcommands, settings prompts, presets). |
 | `@gonk/extension-spec-pi` | Materialize an ExtensionSpec into a Pi extension (tools, slash command, settings TUI). |
-| `@gonk/extension-spec-claude` | Materialize an ExtensionSpec into a Claude Code plugin tree (plugin.json, commands, hooks). |
-| `@gonk/extension-spec-codex` | Materialize an ExtensionSpec into a Codex plugin tree (plugin.json, skills, MCP config). |
+| `@gonk/extension-spec-claude` | Materialize an ExtensionSpec into a Claude Code plugin tree (plugin.json, skills, hooks, MCP config). |
+| `@gonk/extension-spec-codex` | Materialize an ExtensionSpec into a Codex plugin tree (plugin.json, skills, hooks, MCP config). |
 
 ## Develop
 

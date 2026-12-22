@@ -4,7 +4,8 @@ Codex materializer, bundled ESM hook runtime, placement resolver, and host stora
 
 ## How Codex loads a gonk plugin
 
-Use `resolveCodexPluginPlacement` (`@gonk/extension-spec-codex/placement`) to resolve the plugin install directory for user scope (`providerConfigRoot`, `CODEX_HOME`, shadow `HOME/.codex`, or `~/.codex`) or project scope (`<workspaceRoot>/.codex/plugins/<pluginId>`), then call `materializeCodexPlugin`:
+Use `resolveCodexPluginPlacement` (`@gonk/extension-spec-codex/placement`) to resolve where to write the plugin, for user scope (`providerConfigRoot`, `CODEX_HOME`, shadow `HOME/.codex`, or `~/.codex`) or project scope (`<workspaceRoot>/.codex/plugins/<pluginId>`), then call `materializeCodexPlugin`. Writing the folder does not install it: list it in a marketplace file, then run `codex plugin add <name>@<marketplace>`, and review its hooks with `/hooks`. Ship a folder without symbolic links, because Codex skips every hook of a plugin that holds one. The materializer warns with `SYMLINK_DISABLES_HOOKS`.
+
 
 ```ts
 import {
@@ -54,13 +55,23 @@ await runCodexHookCli(runtime); // PluginHookRuntime or ExtensionSpec (or factor
 
 Materialization checks that `dist/hook-runner.mjs` (or an explicit `hookRunnerPath` / `$PLUGIN_ROOT`-anchored `hookDispatchBinary`) exists before activating `hooks/hooks.json`. For legacy packages using `gonk-codex-hook` / `dispatchCodexHook`, `resolveCodexHookSpecPath` resolves `dist/hook-spec.mjs` → `dist/hook-spec.js` → `dist/hook-spec.cjs`.
 
-The default mapping is deliberately narrow:
+The default mapping of an `ExtensionSpec` is deliberately narrow:
 
 | Portable event | Codex event | Context contract |
 |---|---|---|
 | `session_start` | `SessionStart` (`startup\|resume\|clear\|compact\|fork`) | Deterministic instruction floor, capped at 16,384 characters |
 | `before_provider_request` / `user_prompt_submit` | `UserPromptSubmit` | Side effects only by default; `action-context` is opt-in |
 | `turn_complete` | `Stop` | Side effects only; runtime output is always `{}` |
+
+A `PluginSpec` can also bind `enforcing` hooks. The handler returns a decision:
+
+| Codex event | `deny` | `allow` with `overwrite` | `ask` | `continue` |
+|---|---|---|---|---|
+| `PreToolUse` | refuses the call | rewrites the tool's input | refuses the call, because a Codex hook cannot ask | nothing |
+| `UserPromptSubmit`, `PostToolUse` | blocks the prompt or the result | nothing | nothing | nothing |
+| `Stop` | nothing | nothing | nothing | keeps the turn going, once |
+
+A plain `allow` leaves the decision to Codex. `SessionEnd` hooks get at most three seconds.
 
 Handler stdout (`console.log`, `console.info`, `console.debug`, `process.stdout.write`) is suppressed during evaluation and execution so Codex's JSON hook channel stays clean; stderr remains available for diagnostics.
 

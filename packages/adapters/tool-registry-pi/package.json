@@ -24,8 +24,7 @@
     "@gonk/auth": "workspace:*",
     "@gonk/scope": "workspace:*",
     "@gonk/tool-registry": "workspace:*",
-    "@gonk/tool-orchestrator": "workspace:*",
-    "typebox": "catalog:"
+    "@gonk/tool-orchestrator": "workspace:*"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": ">=0.75.0 <2"
@@ -38,7 +37,7 @@
     "typescript": "catalog:",
     "vitest": "catalog:"
   },
-  "description": "Pi adapter — registers ToolDefinitions as native Pi-callable tools via pi.registerTool.",
+  "description": "Pi adapter \u2014 registers ToolDefinitions as native Pi-callable tools via pi.registerTool.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

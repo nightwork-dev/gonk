@@ -16,6 +16,9 @@ Native Antigravity plugins place `plugin.json`, `mcp_config.json`, and `hooks.js
 └── .gonk-materialize.json    # deterministic sweep sidecar
 ```
 
+`PluginSpec.id` is the plugin's name and `PluginSpec.name` its display name. Check a
+result with `agy plugin validate --strict <pluginDir>`.
+
 ## Subpaths
 
 - `.` — full surface (`materializeAntigravityPlugin`, `runAntigravityHook`, `resolveAntigravityPluginPlacement`, `resolveAntigravityConversationIdentity`, `ANTIGRAVITY_HOST_PROFILE`, `acquireAntigravityStorage`)

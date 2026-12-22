@@ -97,6 +97,13 @@ export { projectToolResultReceipt } from "./receipt.ts";
 export type { ToolResultReceiptProjection } from "./receipt.ts";
 
 export { formatToolDescription, formatToolLifecycle } from "./lifecycle.ts";
+export {
+  appendCostLatencyHints,
+  describeToolForModel,
+  renderToolContent,
+  resolveAdvertisedDescription,
+  type ModelContent,
+} from "./model-facing.ts";
 
 export { resolveApproval, isToolTier, tierRank } from "./approval.ts";
 export type {

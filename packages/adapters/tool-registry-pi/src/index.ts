@@ -1,9 +1,10 @@
 import {
-  formatToolDescription,
+  describeToolForModel,
   makeBaseContext,
   projectToolResultReceipt,
+  renderToolContent,
+  resolveInputJsonSchema,
   type Display,
-  type DisplayBlock,
   type Logger,
   type ToolDefinition,
   type ToolEvent,
@@ -13,13 +14,8 @@ import type { AuthContext } from "@gonk/auth";
 import type { ScopeStore } from "@gonk/scope";
 import type { Orchestrator } from "@gonk/tool-orchestrator";
 
-export {
-  toAgentTool,
-  appendCostLatencyHints,
-  resolveAdvertisedDescription,
-  type ToAgentToolOptions,
-} from "./to-agent-tool.ts";
-import { appendCostLatencyHints, resolveAdvertisedDescription } from "./to-agent-tool.ts";
+export { appendCostLatencyHints, resolveAdvertisedDescription } from "@gonk/tool-registry";
+export { toAgentTool, type ToAgentToolOptions } from "./to-agent-tool.ts";
 export {
   clearGonkExtensions,
   clearGonkTools,
@@ -183,17 +179,17 @@ function toPiToolSpec(
   log: Logger,
 ): PiToolSpec {
   const piName = tool.hints?.pi?.piName ?? tool.name;
-  const resolvedDescription = resolveAdvertisedDescription(tool, log);
+  const inputSchema = resolveInputJsonSchema(tool);
 
   return {
     name: piName,
     label: tool.name,
-    description: appendCostLatencyHints(
-      tool,
-      formatToolDescription({ ...tool, description: resolvedDescription }),
-    ),
+    description: describeToolForModel(tool, log),
     ...(options.source.instructions ? { promptGuidelines: [options.source.instructions] } : {}),
-    parameters: tool.inputJsonSchema ?? { type: "object", properties: {}, additionalProperties: true },
+    parameters:
+      "type" in inputSchema
+        ? inputSchema
+        : { type: "object", properties: {}, additionalProperties: true },
     async execute(_toolCallId, params, signal, onUpdate, piCtx) {
       const baseCtx = makeBaseContext({ signal, log, auth: options.auth });
       const ctx = {
@@ -287,36 +283,11 @@ function toPiToolSpec(
               receipt: projectToolResultReceipt(resultMetadata),
             };
       return {
-        content: renderDisplay(resultDisplay, resultData),
+        content: renderToolContent(resultDisplay, resultData),
         details,
       };
     },
   };
-}
-
-function renderDisplay(display: Display | undefined, data: unknown): PiContent[] {
-  if (display === undefined) {
-    return [{ type: "text", text: typeof data === "string" ? data : JSON.stringify(data) }];
-  }
-  if (typeof display === "string") return [{ type: "text", text: display }];
-  return display.map(renderBlock);
-}
-
-function renderBlock(block: DisplayBlock): PiContent {
-  switch (block.type) {
-    case "text":
-      return { type: "text", text: block.text };
-    case "markdown":
-      return { type: "text", text: block.markdown };
-    case "code":
-      return { type: "text", text: `\`\`\`${block.language}\n${block.code}\n\`\`\`` };
-    case "json":
-      return { type: "text", text: JSON.stringify(block.value, null, 2) };
-    case "link":
-      return { type: "text", text: block.title ? `${block.title}: ${block.url}` : block.url };
-    case "image":
-      return { type: "image", mimeType: block.mimeType, data: block.data };
-  }
 }
 
 const noopLogger: Logger = {

@@ -62,6 +62,27 @@ The source has one required method, `kv(tier)`, which returns a Mirk
 `global`, and the binding resolves it at once, so a missing source fails at
 construction rather than at the first write.
 
+## Upgrading from 0.13
+
+Version 0.14 uses Mirk 0.16, which stores SQLite files in a newer format
+(format 4). A file is upgraded when 0.14 first opens it, and an older Gonk
+cannot open it afterwards. Before the upgrade, `@gonk/store` copies the file to
+`<file>.before-format-4.<time>` beside it. To go back, stop every process that
+uses the file and put the copy in its place. Changes made after the upgrade are
+not in the copy.
+
+Programs that share a state file should move to 0.14 together. A process that
+already has the file open keeps working until it restarts.
+
+Vectors now live in named spaces. Declare one before you write to it:
+
+```ts
+const vectors = state.vector("recall");
+vectors.ensureSpace("default", { dimensions: 2 });
+vectors.upsert("notes", { id: "a", vectors: { default: [1, 0] } });
+vectors.search("notes", { space: "default", vector: [1, 0] });
+```
+
 ## Importing legacy data
 
 Older versions of this package wrote state straight to the file system.

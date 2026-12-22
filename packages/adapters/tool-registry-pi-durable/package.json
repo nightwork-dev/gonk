@@ -1,0 +1,56 @@
+{
+  "name": "@gonk/tool-registry-pi-durable",
+  "version": "0.13.6",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@gonk/auth": "workspace:*",
+    "@gonk/scope": "workspace:*",
+    "@gonk/tool-orchestrator": "workspace:*",
+    "@gonk/tool-registry": "workspace:*"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-durable": ">=1.11.0 <2"
+  },
+  "devDependencies": {
+    "@earendil-works/chord": "catalog:",
+    "@earendil-works/pi-ai": "catalog:",
+    "@earendil-works/pi-durable": "catalog:",
+    "@standard-schema/spec": "catalog:",
+    "@types/node": "catalog:",
+    "tsup": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "description": "Runs a Gonk tool registry inside a pi-durable harness, where calls survive a restart.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nightwork-dev/gonk.git",
+    "directory": "packages/adapters/tool-registry-pi-durable"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "engines": {
+    "node": ">=22.19"
+  }
+}

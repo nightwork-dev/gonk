@@ -1,7 +1,7 @@
 # Gonk Core package index
 
 This index is a living map of the Core publishable surface. Core currently has
-21 publishable packages. Package presence is not publication, installation, or
+22 publishable packages. Package presence is not publication, installation, or
 runtime proof; release evidence is tracked separately.
 
 | Package | Path | Role |
@@ -20,6 +20,7 @@ runtime proof; release evidence is tracked separately.
 | `@gonk/tool-registry-cli` | `packages/adapters/tool-registry-cli` | CLI projection |
 | `@gonk/tool-registry-mcp` | `packages/adapters/tool-registry-mcp` | MCP/HTTP projection |
 | `@gonk/tool-registry-pi` | `packages/adapters/tool-registry-pi` | Pi projection |
+| `@gonk/tool-registry-pi-durable` | `packages/adapters/tool-registry-pi-durable` | pi-durable projection; calls survive a restart |
 | `@gonk/utils` | `packages/core/utils` | code-split filesystem safety helpers |
 | `@gonk/extension-spec` | `packages/framework/extension-spec` | host-neutral extension & plugin declaration + shared Node materializer kit |
 | `@gonk/extension-spec-antigravity` | `packages/framework/extension-spec-antigravity` | Antigravity materializer, ESM hook runtime, placement, identity, and host storage binding |
@@ -28,5 +29,6 @@ runtime proof; release evidence is tracked separately.
 | `@gonk/extension-spec-codex` | `packages/framework/extension-spec-codex` | Codex materializer and host storage binding |
 | `@gonk/extension-spec-pi` | `packages/framework/extension-spec-pi` | Pi materializer and host storage binding (`./storage`; see [Pi storage](pi-storage.md)) |
 
-See the [Core roadmap](roadmap.md) for planned work and package changelogs for
+[How Gonk reaches each host](host-adapters.md) says what each host package
+produces and why. See the [Core roadmap](roadmap.md) for planned work and package changelogs for
 release changes.

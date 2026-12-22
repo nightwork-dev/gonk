@@ -10,8 +10,9 @@
 import type { AuthContext } from "@gonk/auth";
 import type { ScopeStore } from "@gonk/scope";
 import {
-  formatToolDescription,
+  describeToolForModel,
   makeBaseContext,
+  resolveInputJsonSchema,
   projectToolResultReceipt,
   ToolRegistry,
   type Logger,
@@ -21,7 +22,6 @@ import {
   type ToolResultMetadata,
 } from "@gonk/tool-registry";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { Type } from "typebox";
 
 interface ToAgentToolBaseOptions {
   /** Principal bound once for every tool call (GR-83: "explicit once, ambient never").
@@ -82,12 +82,11 @@ export function toAgentTool(
       `toAgentTool('${tool.name}') requires explicit \`auth\` (AuthContext) to execute through ToolRegistry (GR-83). Pass { auth, security } or { auth, registry }.`,
     );
   }
-  const parameters = tool.inputJsonSchema
-    ? (tool.inputJsonSchema as never)
-    : Type.Object({}, { additionalProperties: true });
+  const inputSchema = resolveInputJsonSchema(tool);
+  const parameters =
+    "type" in inputSchema ? inputSchema : { type: "object", additionalProperties: true };
 
   const log = opts.log ?? noopLogger;
-  const resolvedDescription = resolveAdvertisedDescription(tool, log);
 
   let resolvedRegistry: ToolRegistry | undefined = opts.registry;
   if (resolvedRegistry) {
@@ -107,10 +106,7 @@ export function toAgentTool(
   return {
     name: tool.name,
     label: tool.name,
-    description: appendCostLatencyHints(
-      tool,
-      formatToolDescription({ ...tool, description: resolvedDescription }),
-    ),
+    description: describeToolForModel(tool, log),
     parameters,
     async execute(_toolCallId, params, signal, onUpdate) {
 
@@ -206,54 +202,6 @@ export function toAgentTool(
       return result;
     },
   };
-}
-
-/** Append "Cost: <class>. Latency: <class>." to a tool's description when
- *  either field is set on the substrate `ToolDefinition`. Lets the LLM read
- *  the cost/latency budget without extra plumbing — the description is the
- *  one channel every provider preserves. Tools that set neither field are
- *  passed through unchanged so existing fixtures stay byte-stable.
- *
- *  Exported so the index-side `toPiToolSpec` can re-use the same formatting,
- *  keeping the LLM-visible description identical regardless of which adapter
- *  (toAgentTool for `pi-agent-core` aux loops vs registerGonkTools for the
- *  main Pi extension surface) registered the tool. */
-export function appendCostLatencyHints(
-  tool: ToolDefinition,
-  descriptionOverride?: string,
-): string {
-  const baseDescription = descriptionOverride ?? tool.description;
-  const parts: string[] = [];
-  if (tool.cost) parts.push(`Cost: ${tool.cost}`);
-  if (tool.latency) parts.push(`Latency: ${tool.latency}`);
-  if (parts.length === 0) return baseDescription;
-  const base = baseDescription.trimEnd();
-  const sep = base.endsWith(".") ? " " : ". ";
-  return `${base}${sep}${parts.join(". ")}.`;
-}
-
-/** Resolve which description to advertise for `tool` given its (optional)
- *  `capabilityFor` predicate. When the predicate returns "degraded" AND a
- *  `degradedDescription` is set, that description wins; otherwise the
- *  default `description` is returned. A throwing predicate falls back to
- *  the full description and emits a warn on `log` so misconfigured hosts
- *  surface. Centralized so `toPiToolSpec` and `toAgentTool` stay in sync. */
-export function resolveAdvertisedDescription(
-  tool: ToolDefinition,
-  log?: { warn(msg: string, meta?: unknown): void },
-): string {
-  if (tool.capabilityFor && tool.degradedDescription) {
-    try {
-      const state = tool.capabilityFor();
-      if (state === "degraded") return tool.degradedDescription;
-    } catch (err) {
-      log?.warn(
-        `capabilityFor threw for ${tool.name}, falling back to full description`,
-        { err },
-      );
-    }
-  }
-  return tool.description;
 }
 
 function toProgressUpdate(
