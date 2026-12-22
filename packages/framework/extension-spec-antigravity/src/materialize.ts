@@ -166,7 +166,8 @@ function buildManifest(
 ): AntigravityPluginManifest {
   const author = normalizeAuthor(authorOverride ?? spec.author);
   return {
-    name: spec.name ?? spec.id,
+    name: spec.id,
+    ...(spec.name !== undefined ? { displayName: spec.name } : {}),
     ...(spec.version !== undefined ? { version: spec.version } : {}),
     ...(spec.description ? { description: spec.description } : {}),
     ...(author !== undefined ? { author } : {}),
@@ -213,16 +214,10 @@ function buildMcpConfig(
           : {}),
       };
     } else {
-      if (entry.cwd) {
-        diagnostics.push({
-          severity: "warning",
-          code: "UNSUPPORTED_MCP_FIELD",
-          message: `Antigravity mcp_config.json stdio entry '${key}' does not document 'cwd'; omitting it (pass explicit paths in args/env).`,
-        });
-      }
       mcpServers[key] = {
         command: entry.command,
         ...(entry.args && entry.args.length > 0 ? { args: [...entry.args] } : {}),
+        ...(entry.cwd !== undefined ? { cwd: entry.cwd } : {}),
         ...(entry.env && Object.keys(entry.env).length > 0 ? { env: { ...entry.env } } : {}),
       };
     }

@@ -14,16 +14,16 @@ import type { ClaudeHookEvent } from "./types.ts";
  *  - `injectionModel: "scoped"` — injection is restricted to the mapped
  *    events in `CLAUDE_HOOK_DESCRIPTORS`, validated per event authority, and
  *    capped at `MAX_CLAUDE_HOOK_CONTEXT_CHARS` without dropping enforcing
- *    decisions.
- *  - `commandSurface: "native"` — the materializer's `commands/*.md`
- *    files are Claude Code's own native plugin slash-command mechanism
- *    (see `materialize.ts` / `placement.ts`), alongside optional canonical
- *    `skills/<name>/SKILL.md` directories.
- *  - `scheduling: "none"` — no host-side cron/schedule primitive is
- *    materialized or consumed here.
+ *    decisions. Claude Code saves text above 10,000 characters to a file and
+ *    shows the model its start and its path.
+ *  - `commandSurface: "native"` — each verb becomes a skill, which Claude
+ *    Code runs as `/<plugin>:<skill>`.
+ *  - `scheduling: "none"` — this adapter writes no schedule. Claude Code has
+ *    its own scheduled tasks.
  *  - `executionLocality: "out-of-process"` — each hook invocation spawns
  *    `gonk-claude-hook` or a plugin's bundled ESM `runClaudeHookCli` runner
- *    as a separate process. */
+ *    as a separate process. Claude Code also runs in-process mods, but a mod
+ *    cannot import Node or npm code, so it cannot hold Gonk's runtime. */
 export const CLAUDE_HOST_PROFILE: HostCapabilityProfile = {
   host: "claude",
   enforcement: "enforcing",
@@ -66,11 +66,18 @@ export const CLAUDE_HOOK_DESCRIPTORS: Readonly<
     supportedAuthorities: ["action-context", "enforcing", "side-effect"],
     usesMatcher: true,
   },
+  PostToolUseFailure: {
+    event: "PostToolUseFailure",
+    cadence: "per-tool-call",
+    persistsInjection: false,
+    supportedAuthorities: ["action-context", "enforcing", "side-effect"],
+    usesMatcher: true,
+  },
   Stop: {
     event: "Stop",
     cadence: "turn-end",
     persistsInjection: false,
-    supportedAuthorities: ["action-context", "enforcing", "side-effect"],
+    supportedAuthorities: ["enforcing", "side-effect"],
     usesMatcher: false,
   },
   SessionEnd: {

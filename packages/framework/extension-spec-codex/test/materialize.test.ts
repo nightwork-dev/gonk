@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -145,7 +145,7 @@ describe("materializeCodexPlugin", () => {
     expect(httpParsed.mcpServers["gonk-memory"]).toEqual({
       url: "https://mcp.example.com/rpc",
       bearer_token_env_var: "MCP_TOKEN",
-      headers: { "X-Client": "codex" },
+      http_headers: { "X-Client": "codex" },
     });
   });
 
@@ -227,6 +227,7 @@ describe("materializeCodexPlugin", () => {
                 type: "command",
                 command: 'node "$PLUGIN_ROOT/dist/hook-runner.mjs" \'persona\' \'session_start\' \'boundary-context\' \'SessionStart\'',
                 timeout: 5,
+                additionalContextLimit: 0,
               },
             ],
           },
@@ -401,13 +402,13 @@ describe("materializeCodexPlugin", () => {
     });
   });
 
-  it("refuses to silently drop enforcing hooks on observe-only Codex, and surfaces diagnostics when strict: false", () => {
+  it("materializes enforcing hooks, and refuses to drop one Codex has no event for", () => {
     mkdirSync(join(outDir, "dist"), { recursive: true });
     writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
 
     const spec = {
       id: "comms",
-      name: "@gonk/codex-comms",
+      name: "Gonk Comms",
       version: "2.0.0",
       description: "Cross-harness messaging.",
       author: { name: "Gonk Team", url: "https://example.com" },
@@ -431,21 +432,21 @@ describe("materializeCodexPlugin", () => {
       ],
     };
 
-    // By default, refusing to silently drop enforcing hooks throws:
-    expect(() => materializeCodexPlugin({ spec, outDir })).toThrow(
-      /refused to silently drop enforcing hook/,
-    );
+    expect(() =>
+      materializeCodexPlugin({
+        spec: { ...spec, hooks: [{ event: "session_end" as const, authority: "enforcing" as const }] },
+        outDir,
+      }),
+    ).toThrow(/refused to silently drop enforcing hook/);
 
-    // Explicit opt-out with diagnostic callback surfaces both diagnostics:
     const diagnostics: import("../src/types.ts").MaterializationDiagnostic[] = [];
     const manifest = materializeCodexPlugin({
       spec,
       outDir,
-      strict: false,
+      packageName: "@gonk/codex-comms",
       onDiagnostic: (d) => diagnostics.push(d),
     });
 
-    expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_AUTHORITY" && d.severity === "error")).toBe(true);
     expect(diagnostics.some((d) => d.code === "UNSUPPORTED_HOOK_EVENT" && d.severity === "warning")).toBe(true);
     expect(manifest.packageName).toBe("@gonk/codex-comms");
     const pluginJson = JSON.parse(
@@ -460,6 +461,7 @@ describe("materializeCodexPlugin", () => {
       skills: "./skills/",
       mcpServers: "./.mcp.json",
       hooks: "./hooks/hooks.json",
+      interface: { displayName: "Gonk Comms" },
     });
 
     const mcp = JSON.parse(readFileSync(join(outDir, ".mcp.json"), "utf8"));
@@ -469,9 +471,30 @@ describe("materializeCodexPlugin", () => {
     });
 
     const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
-    expect(Object.keys(hooks.hooks).sort()).toEqual(["PostToolUse", "SessionStart"]);
+    expect(Object.keys(hooks.hooks).sort()).toEqual(["PostToolUse", "PreToolUse", "SessionStart"]);
     expect(hooks.hooks.SessionStart[0].hooks[0].timeout).toBe(10);
     expect(hooks.hooks.PostToolUse[0].matcher).toBe("Bash");
+    expect(hooks.hooks.PreToolUse[0].hooks[0].command).toContain("'enforcing' 'PreToolUse'");
+  });
+
+  it("warns about a symlink, which makes Codex skip every hook, and keeps closing hooks short", () => {
+    mkdirSync(join(outDir, "dist"), { recursive: true });
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "// runner\n");
+    mkdirSync(join(outDir, "node_modules"));
+    symlinkSync(join(outDir, "dist"), join(outDir, "node_modules", "linked"));
+    const spec = {
+      id: "tidy",
+      description: "Tidy",
+      hooks: [
+        { event: "session_end" as const, authority: "side-effect" as const, timeoutSeconds: 30 },
+      ],
+    };
+    const messages: string[] = [];
+    materializeCodexPlugin({ spec, outDir, onDiagnostic: (d) => messages.push(d.message) });
+    expect(messages.join()).toContain("node_modules/linked");
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    expect(hooks.hooks.SessionEnd[0].hooks[0].timeout).toBe(3);
+    expect(() => materializeCodexPlugin({ spec, outDir, strict: true })).toThrow(/symbolic link/);
   });
 });
 

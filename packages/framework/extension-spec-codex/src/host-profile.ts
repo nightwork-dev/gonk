@@ -2,24 +2,16 @@ import type { HostCapabilityProfile } from "@gonk/extension-spec";
 
 /** Codex's capability profile (GR-85 Half A).
  *
- *  - `enforcement: "observe-only"` — this binding never emits a
- *    decision/block output for any event. `CodexHookOutput` (`run-hook.ts`)
- *    contains informational context only; explicit action-context placements
- *    are clamped to the declared context events.
- *    Note the honest caveat: `CodexHookEvent` (`types.ts`) also lists
- *    `PreToolUse` and `PermissionRequest` as native Codex event names,
- *    which suggests the host itself may support permission decisions —
- *    but this binding never wires spec hooks to those events and nothing
- *    here confirms their output contract, so this profile reports only
- *    what is provably exercised, not what the host might additionally
- *    support.
+ *  - `enforcement: "enforcing"` — a hook can refuse a tool call, a prompt or a
+ *    tool result, rewrite a tool's input, and keep a turn going. It cannot ask
+ *    the user, and Codex runs no hook for its hosted tools (web search).
  *  - `injectionModel: "scoped"` — the default placement emits context only
  *    at `SessionStart`; `PreToolUse`, `PostToolUse` and `UserPromptSubmit` context requires
  *    an explicit `action-context` placement. Every context output is bound to
  *    the exact event encoded in the materialized command.
  *  - `commandSurface: "none"` — Codex plugins here expose verbs as
- *    `skills/*\/SKILL.md` (natural-language-triggered), not a native
- *    slash-command surface (see `materialize.ts`'s `buildDefaultSkills`).
+ *    `skills/*\/SKILL.md`, run as `$<plugin>:<skill>`. The model's skill list
+ *    holds names only, so a skill's name has to say what it does.
  *  - `scheduling: "none"` — no host-side cron/schedule primitive is
  *    materialized or consumed here.
  *  - `executionLocality: "out-of-process"` — each hook invocation spawns
@@ -27,7 +19,7 @@ import type { HostCapabilityProfile } from "@gonk/extension-spec";
  *    process (`runCodexHookCli`). */
 export const CODEX_HOST_PROFILE: HostCapabilityProfile = {
   host: "codex",
-  enforcement: "observe-only",
+  enforcement: "enforcing",
   injectionModel: "scoped",
   commandSurface: "none",
   scheduling: "none",

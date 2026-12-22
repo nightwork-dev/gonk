@@ -15,43 +15,43 @@ import type {
 import type { CodexHookEvent, CodexHookPlacementPolicy } from "./types.ts";
 
 /** Native Codex hook descriptors declaring cadence and allowed authorities.
- *  Codex's adapter is observe-only (`enforcing` is never supported). */
+ *  Injected context stays in the thread's history. */
 export const CODEX_HOOK_DESCRIPTORS: Readonly<
   Partial<Record<CodexHookEvent, HostHookEventDescriptor<CodexHookEvent>>>
 > = {
   SessionStart: {
     event: "SessionStart",
     cadence: "session-boundary",
-    persistsInjection: false,
+    persistsInjection: true,
     supportedAuthorities: ["boundary-context", "side-effect"],
     usesMatcher: true,
   },
   UserPromptSubmit: {
     event: "UserPromptSubmit",
     cadence: "per-user-turn",
-    persistsInjection: false,
-    supportedAuthorities: ["action-context", "side-effect"],
+    persistsInjection: true,
+    supportedAuthorities: ["action-context", "enforcing", "side-effect"],
     usesMatcher: false,
   },
   PreToolUse: {
     event: "PreToolUse",
     cadence: "per-tool-call",
-    persistsInjection: false,
-    supportedAuthorities: ["action-context", "side-effect"],
+    persistsInjection: true,
+    supportedAuthorities: ["action-context", "enforcing", "side-effect"],
     usesMatcher: true,
   },
   PostToolUse: {
     event: "PostToolUse",
     cadence: "per-tool-call",
-    persistsInjection: false,
-    supportedAuthorities: ["action-context", "side-effect"],
+    persistsInjection: true,
+    supportedAuthorities: ["action-context", "enforcing", "side-effect"],
     usesMatcher: true,
   },
   Stop: {
     event: "Stop",
     cadence: "turn-end",
     persistsInjection: false,
-    supportedAuthorities: ["side-effect"],
+    supportedAuthorities: ["enforcing", "side-effect"],
     usesMatcher: false,
   },
   SessionEnd: {
@@ -59,7 +59,7 @@ export const CODEX_HOOK_DESCRIPTORS: Readonly<
     cadence: "session-end",
     persistsInjection: false,
     supportedAuthorities: ["side-effect"],
-    usesMatcher: false,
+    usesMatcher: true,
   },
 };
 
@@ -79,8 +79,8 @@ export interface CodexHookBindingResolution {
 }
 
 /** Resolve a declarative `PortableHookBinding` onto Codex's native hook table,
- *  emitting explicit diagnostics whenever an event or authority (such as
- *  `enforcing`) cannot be honored by Codex. */
+ *  emitting explicit diagnostics whenever Codex cannot honor an event or
+ *  authority. */
 export function resolveCodexHookBinding(
   binding: PortableHookBinding,
 ): CodexHookBindingResolution {
@@ -113,7 +113,12 @@ export function resolveCodexHookBinding(
   return { binding, hostEvent, diagnostics };
 }
 
-/** Resolve where Codex discovers and enables a plugin.
+/** Resolve where to write a plugin that a Codex marketplace file points at.
+ *
+ *  Codex does not load a plugin because it sits in this folder. List it in
+ *  `registryPath`, then run `codex plugin add <name>@<marketplace>`, which
+ *  copies it to Codex's own cache and enables it. Its hooks stay off until the
+ *  user reviews them with `/hooks`.
  *
  *  - `scope: "project"` → `<workspaceRoot>/.codex/plugins/<pluginId>`
  *    (with `enablementPath: <workspaceRoot>/.codex/config.toml` and
@@ -167,6 +172,8 @@ export const resolveCodexPluginPlacement: PluginPlacementResolver = (
   };
 };
 
+export const SESSION_START_MATCHER = "startup|resume|clear|compact|fork";
+
 /** Default portable-hook mapping. `session_start` includes Codex's `fork`
  *  and `compact` start sources. Turn hooks remain side-effect-only by default
  *  to preserve cache stability. */
@@ -176,7 +183,7 @@ export const defaultCodexHookPlacement: CodexHookPlacementPolicy = (input) => {
       const placement = {
         kind: "boundary-context",
         event: "SessionStart",
-        matcher: "startup|resume|clear|compact|fork",
+        matcher: SESSION_START_MATCHER,
       } as const;
       return [{ ...placement, command: input.dispatchCommand(placement) }];
     }

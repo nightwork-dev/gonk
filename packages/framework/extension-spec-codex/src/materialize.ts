@@ -6,7 +6,9 @@ import type { ExtensionSpec } from "@gonk/extension-spec";
 import {
   assertValidPluginId,
   finalizeMaterialization,
+  findPluginSymlink,
   materializePluginSkills,
+  packageNameToPluginName,
   pluginPath,
   PluginWriteBuffer,
   readMaterializationManifest,
@@ -22,9 +24,14 @@ import type {
   PluginSpec,
   PortableHookBinding,
 } from "@gonk/extension-spec/plugin";
+import { commandSkill, toDisplayName } from "@gonk/extension-spec/plugin";
 import { safeJoin } from "@gonk/utils/path";
 
-import { defaultCodexHookPlacement, resolveCodexHookBinding } from "./placement.ts";
+import {
+  defaultCodexHookPlacement,
+  resolveCodexHookBinding,
+  SESSION_START_MATCHER,
+} from "./placement.ts";
 import type {
   CodexHookPlacement,
   CodexHookPlacementAuthorization,
@@ -46,6 +53,9 @@ const MCP_FILE = ".mcp.json";
 const HOOKS_DIR = "hooks";
 const HOOKS_FILE = "hooks.json";
 const LEGACY_HOOK_LAUNCHER_FILE = "gonk-codex-hook.mjs";
+
+/** Codex cuts SessionEnd and Interrupt hooks off after three seconds. */
+const MAX_CLOSING_HOOK_SECONDS = 3;
 
 const UNSAFE_RUNNER_PATH_RE = /["`$\\\r\n]/;
 
@@ -76,7 +86,7 @@ export function materializeCodexPlugin(opts: MaterializeCodexOptions): Materiali
   assertValidPluginId(opts.spec.id, "ExtensionSpec");
 
   const pluginSpec = isPluginSpec(opts.spec) ? opts.spec : undefined;
-  const packageName = opts.packageName ?? pluginSpec?.name ?? opts.spec.id;
+  const packageName = opts.packageName ?? opts.spec.id;
   const version = opts.version ?? pluginSpec?.version ?? "0.0.0";
   const mcpServerKey = opts.mcpServerKey ?? `gonk-${opts.spec.id}`;
 
@@ -88,6 +98,7 @@ export function materializeCodexPlugin(opts: MaterializeCodexOptions): Materiali
   );
   const mcpServers = buildMcpServersPayload(opts, pluginSpec, mcpServerKey);
   const { hooks, hasHooks, legacyLauncherSource } = buildHooksFile(opts, pluginRoot);
+  if (hasHooks) reportSymlink(opts, pluginRoot);
 
   const previous = readPreviousWrittenPaths(pluginRoot);
   const buffer = new PluginWriteBuffer(pluginRoot);
@@ -177,7 +188,7 @@ function buildPluginManifest(args: {
   const homepage = opts.manifest?.homepage ?? pluginSpec?.homepage;
 
   const manifest: CodexPluginManifest = {
-    name: packageNameToManifestName(args.packageName),
+    name: packageNameToPluginName(args.packageName),
     version: args.version,
     description: opts.spec.description,
     license: "Apache-2.0",
@@ -232,7 +243,7 @@ function serializeMcpEntry(entry: McpServerEntry): Record<string, unknown> {
       url: entry.url,
       ...(bearer !== undefined ? { bearer_token_env_var: bearer } : {}),
       ...(entry.headers && Object.keys(entry.headers).length > 0
-        ? { headers: { ...entry.headers } }
+        ? { http_headers: { ...entry.headers } }
         : {}),
     });
   }
@@ -255,47 +266,16 @@ function mapPortableBindingToCodex(
   diagnostics.push(...resolved.diagnostics);
   if (!resolved.hostEvent) return undefined;
 
-  const codexEvent = resolved.hostEvent;
-  if (binding.authority === "boundary-context") {
-    const auth: CodexHookPlacementAuthorization = {
-      kind: "boundary-context",
-      event: "SessionStart",
-    };
-    return {
-      ...auth,
-      matcher: binding.matcher ?? "startup|resume|clear|compact|fork",
-      command: buildHookDispatchCommand({
-        dispatchBinary,
-        specId,
-        specEvent: binding.event,
-        placement: auth,
-        ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
-      }),
-    };
-  }
-
-  if (binding.authority === "action-context") {
-    const auth = {
-      kind: "action-context",
-      event: codexEvent as "PreToolUse" | "PostToolUse" | "UserPromptSubmit",
-    } as const;
-    return {
-      ...auth,
-      ...(binding.matcher !== undefined ? { matcher: binding.matcher } : {}),
-      command: buildHookDispatchCommand({
-        dispatchBinary,
-        specId,
-        specEvent: binding.event,
-        placement: auth,
-        ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
-      }),
-    };
-  }
-
-  const auth: CodexHookPlacementAuthorization = { kind: "side-effect", event: codexEvent };
+  // The resolver has already matched this authority to the event.
+  const auth = {
+    kind: binding.authority,
+    event: resolved.hostEvent,
+  } as CodexHookPlacementAuthorization;
+  const matcher =
+    binding.matcher ?? (auth.kind === "boundary-context" ? SESSION_START_MATCHER : undefined);
   return {
     ...auth,
-    ...(binding.matcher !== undefined ? { matcher: binding.matcher } : {}),
+    ...(matcher !== undefined ? { matcher } : {}),
     command: buildHookDispatchCommand({
       dispatchBinary,
       specId,
@@ -303,7 +283,7 @@ function mapPortableBindingToCodex(
       placement: auth,
       ...(binding.timeoutSeconds !== undefined ? { timeout: binding.timeoutSeconds } : {}),
     }),
-  };
+  } as CodexHookPlacement;
 }
 
 function buildHooksFile(
@@ -537,8 +517,29 @@ function buildHookDispatchCommand(args: {
       shellQuote(args.placement.kind),
       shellQuote(args.placement.event),
     ].join(" "),
-    timeout: args.timeout ?? 5,
+    timeout:
+      args.placement.event === "SessionEnd" || args.placement.event === "Interrupt"
+        ? Math.min(args.timeout ?? MAX_CLOSING_HOOK_SECONDS, MAX_CLOSING_HOOK_SECONDS)
+        : (args.timeout ?? 5),
+    // The runner already caps context, so ask Codex to pass all of it on.
+    ...(args.placement.kind !== "side-effect" && args.placement.event !== "Stop"
+      ? { additionalContextLimit: 0 }
+      : {}),
   };
+}
+
+/** Codex skips every hook of a plugin that holds a symlink. A build folder with
+ *  `node_modules` has some, so this warns; the installed copy must have none. */
+function reportSymlink(opts: MaterializeCodexOptions, pluginRoot: string): void {
+  const link = findPluginSymlink(pluginRoot);
+  if (link === undefined) return;
+  const diagnostic: MaterializationDiagnostic = {
+    severity: "warning",
+    code: "SYMLINK_DISABLES_HOOKS",
+    message: `Codex will skip all hooks of '${opts.spec.id}' if it is installed with the symbolic link '${link}'.`,
+  };
+  opts.onDiagnostic?.(diagnostic);
+  if (opts.strict === true) throw new Error(diagnostic.message);
 }
 
 function existsFile(path: string): boolean {
@@ -553,7 +554,7 @@ function buildInterface(opts: MaterializeCodexOptions, hasMcp: boolean): CodexPl
   const legacySpec = !isPluginSpec(opts.spec) ? opts.spec : undefined;
   const category = legacySpec?.category ?? "Productivity";
   const defaults: CodexPluginInterface = {
-    displayName: toDisplayName(opts.spec.id),
+    displayName: (isPluginSpec(opts.spec) ? opts.spec.name : undefined) ?? toDisplayName(opts.spec.id),
     shortDescription: opts.spec.description,
     longDescription: opts.spec.description,
     category: toCategory(category),
@@ -590,40 +591,8 @@ function buildDefaultSkills(
     .sort(([a], [b]) => a.localeCompare(b)) as Parameters<SkillPlacementPolicy>[0]["subcommands"];
   const result =
     placement?.({ spec, command: spec.command, subcommands }) ??
-    defaultSkillPlacement({ spec, command: spec.command, subcommands });
+    commandSkill({ description: spec.description, command: spec.command });
   return result === "drop" ? [] : [result];
-}
-
-const defaultSkillPlacement: SkillPlacementPolicy = ({ spec, command, subcommands }) => {
-  const name = `gonk-${command.name}`;
-  const verbs = subcommands.map(([verb, subcommand]) => `- ${verb}: ${subcommand.description}`);
-  const body = [
-    `# ${toDisplayName(command.name)}`,
-    "",
-    `Use this skill when Codex should work with the gonk ${command.name} capability.`,
-    "",
-    spec.description,
-    "",
-    ...(verbs.length > 0 ? ["Available verbs:", "", ...verbs, ""] : []),
-    "This plugin is materialized from the shared gonk extension spec and exposes its runtime through the bundled MCP server when one is configured.",
-  ].join("\n");
-  return {
-    name,
-    description: command.description || spec.description,
-    body,
-  };
-};
-
-function packageNameToManifestName(packageName: string): string {
-  return packageName.startsWith("@gonk/") ? packageName.slice("@gonk/".length) : packageName;
-}
-
-function toDisplayName(id: string): string {
-  return id
-    .split("-")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function toCategory(category: string): string {

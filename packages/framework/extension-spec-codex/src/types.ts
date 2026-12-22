@@ -115,6 +115,7 @@ export interface McpServerEntry {
   url?: string;
   bearer_token_env_var?: string;
   bearerTokenEnvVar?: string;
+  /** Written as `http_headers`, the key Codex reads. */
   headers?: Readonly<Record<string, string>>;
 }
 
@@ -201,18 +202,30 @@ export type CodexHookEvent =
   | "UserPromptSubmit"
   | "SubagentStart"
   | "SubagentStop"
+  | "PreModelRequest"
+  | "PostModelRequest"
   | "Stop"
   | "SessionEnd"
   | "Interrupt";
 
-/** Codex currently accepts additionalContext from these turn-time hooks. */
-export type CodexActionContextEvent = "PreToolUse" | "PostToolUse" | "UserPromptSubmit";
+/** Codex accepts additionalContext from these hooks after a session starts. */
+export type CodexActionContextEvent =
+  | "PreToolUse"
+  | "PostToolUse"
+  | "UserPromptSubmit"
+  | "SubagentStart";
+
+/** Codex lets a hook on these events refuse, rewrite or continue the work. */
+export type CodexEnforcingEvent = "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "Stop";
 
 export interface CodexHookCommand {
   type: "command";
   command: string;
   timeout?: number;
   statusMessage?: string;
+  /** Tokens of context Codex passes to the model before it writes the rest to
+   *  a file. Codex's own default is 2,500. */
+  additionalContextLimit?: number;
 }
 
 export interface CodexHookMatcher {
@@ -242,6 +255,15 @@ export interface CodexActionContextHookPlacement {
   command: CodexHookCommand;
 }
 
+/** A policy hook that may refuse, rewrite or continue. Only a
+ *  `PluginHookRuntime` handler can answer one. */
+export interface CodexEnforcingHookPlacement {
+  kind: "enforcing";
+  event: CodexEnforcingEvent;
+  matcher?: string;
+  command: CodexHookCommand;
+}
+
 /** Side-effect placements never emit prompt/developer context. */
 export interface CodexSideEffectHookPlacement {
   kind: "side-effect";
@@ -253,12 +275,14 @@ export interface CodexSideEffectHookPlacement {
 export type CodexHookPlacement =
   | CodexBoundaryHookPlacement
   | CodexActionContextHookPlacement
+  | CodexEnforcingHookPlacement
   | CodexSideEffectHookPlacement;
 
 /** The host event and context authority encoded in each materialized command. */
 export type CodexHookPlacementAuthorization =
   | Pick<CodexBoundaryHookPlacement, "kind" | "event">
   | Pick<CodexActionContextHookPlacement, "kind" | "event">
+  | Pick<CodexEnforcingHookPlacement, "kind" | "event">
   | Pick<CodexSideEffectHookPlacement, "kind" | "event">;
 
 export interface CodexHookPlacementInput {

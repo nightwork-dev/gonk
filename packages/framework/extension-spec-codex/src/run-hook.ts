@@ -13,11 +13,13 @@ import type {
   PluginHookRuntime,
   PortableHookContext,
   PortableHookEvent,
+  PortableHookResult,
   PortableToolCall,
 } from "@gonk/extension-spec/plugin";
 
 import type {
   CodexActionContextEvent,
+  CodexEnforcingEvent,
   CodexHookEvent,
   CodexHookPlacementAuthorization,
 } from "./types.ts";
@@ -58,9 +60,25 @@ export interface CodexActionContextHookOutput {
   };
 }
 
+/** What a policy hook answers. Codex fails the hook on any other shape: a
+ *  refusal needs a reason, and `allow` is accepted only with `updatedInput`. */
+export interface CodexEnforcingHookOutput {
+  decision?: "block";
+  reason?: string;
+  hookSpecificOutput?: {
+    hookEventName: CodexActionContextEvent;
+    additionalContext?: string;
+    permissionDecision?: "allow" | "deny";
+    permissionDecisionReason?: string;
+    /** Replaces the whole tool input. */
+    updatedInput?: Record<string, unknown>;
+  };
+}
+
 export type CodexHookOutput =
   | CodexBoundaryHookOutput
   | CodexActionContextHookOutput
+  | CodexEnforcingHookOutput
   | Record<string, never>;
 
 /** Existing exported cap, applied to every context-producing Codex hook. */
@@ -76,6 +94,8 @@ const CODEX_HOOK_EVENTS: readonly CodexHookEvent[] = [
   "UserPromptSubmit",
   "SubagentStart",
   "SubagentStop",
+  "PreModelRequest",
+  "PostModelRequest",
   "Stop",
   "SessionEnd",
   "Interrupt",
@@ -235,18 +255,25 @@ export async function runCodexHook(
     opts.placement?.kind === "action-context" &&
     isActionContextEvent(opts.placement.event) &&
     payload.hook_event_name === opts.placement.event;
+  const enforcingEvent =
+    opts.placement?.kind === "enforcing" && payload.hook_event_name === opts.placement.event
+      ? opts.placement.event
+      : undefined;
 
   if (isPluginHookRuntime(specOrRuntime)) {
     const handler = specOrRuntime.handlers[opts.specEvent as PortableHookEvent];
     if (!handler) return {};
 
     const captured: string[] = [];
-    const canInject = isBoundary || isActionContext;
+    const canInject =
+      isBoundary || isActionContext || (enforcingEvent !== undefined && enforcingEvent !== "Stop");
     const authority = isBoundary
       ? "boundary-context"
       : isActionContext
         ? "action-context"
-        : "side-effect";
+        : enforcingEvent
+          ? "enforcing"
+          : "side-effect";
     const hostEvent = opts.placement?.event ?? (typeof payload.hook_event_name === "string" ? payload.hook_event_name : opts.specEvent);
     const toolCall = parseCodexToolCall(payload);
 
@@ -269,7 +296,8 @@ export async function runCodexHook(
         : {}),
     };
 
-    await withSuppressedHandlerStdout(() => handler(ctx));
+    const result = await withSuppressedHandlerStdout(() => handler(ctx));
+    if (enforcingEvent) return buildEnforcingOutput(enforcingEvent, payload, result, captured);
     if (isBoundary) return buildContextOutput("SessionStart", captured);
     if (isActionContext) {
       return buildContextOutput(opts.placement!.event as CodexActionContextEvent, captured);
@@ -339,8 +367,75 @@ function buildContextOutput(
   return { hookSpecificOutput: { hookEventName, additionalContext } } as CodexHookOutput;
 }
 
+function buildEnforcingOutput(
+  event: CodexEnforcingEvent,
+  payload: Record<string, unknown>,
+  result: PortableHookResult,
+  captured: string[],
+): CodexHookOutput {
+  const decision = result?.decision;
+  const given = result && ("reason" in result ? result.reason : "userMessage" in result ? result.userMessage : undefined);
+  const reason = given?.trim() || "A Gonk policy hook refused this.";
+
+  if (event === "Stop") {
+    // `stop_hook_active` means a hook already kept this turn going.
+    return decision === "continue" && payload.stop_hook_active !== true
+      ? { decision: "block", reason: given?.trim() || "A Gonk policy hook asked to continue." }
+      : {};
+  }
+
+  const refused = decision === "deny" || decision === "terminate";
+  const out: CodexEnforcingHookOutput = {};
+  if (event !== "PreToolUse") {
+    if (refused) Object.assign(out, { decision: "block", reason });
+  } else if (refused || decision === "ask" || decision === "force_ask") {
+    // A Codex hook cannot ask, so a call that needs a person is refused.
+    out.hookSpecificOutput = {
+      hookEventName: event,
+      permissionDecision: "deny",
+      permissionDecisionReason: refused ? reason : `Needs the user's approval. ${given ?? ""}`.trim(),
+    };
+  } else if (decision === "allow" && result && "overwrite" in result && result.overwrite) {
+    out.hookSpecificOutput = {
+      hookEventName: event,
+      permissionDecision: "allow",
+      updatedInput: { ...(payload.tool_input as object | undefined), ...result.overwrite },
+    };
+  }
+
+  let additionalContext: string | undefined;
+  try {
+    additionalContext = joinAndCapContext(captured, MAX_BOUNDARY_CONTEXT_CHARS);
+  } catch (error) {
+    // Oversized context must not discard a refusal.
+    if (!out.decision && !out.hookSpecificOutput) throw error;
+    process.stderr.write(`[gonk-codex-hook] ${(error as Error).message}\n`);
+  }
+  if (additionalContext) {
+    out.hookSpecificOutput = {
+      ...(out.hookSpecificOutput ?? { hookEventName: event }),
+      additionalContext,
+    };
+  }
+  return out as CodexHookOutput;
+}
+
+function isEnforcingEvent(value: unknown): value is CodexEnforcingEvent {
+  return (
+    value === "PreToolUse" ||
+    value === "PostToolUse" ||
+    value === "UserPromptSubmit" ||
+    value === "Stop"
+  );
+}
+
 function isActionContextEvent(value: unknown): value is CodexActionContextEvent {
-  return value === "PreToolUse" || value === "PostToolUse" || value === "UserPromptSubmit";
+  return (
+    value === "PreToolUse" ||
+    value === "PostToolUse" ||
+    value === "UserPromptSubmit" ||
+    value === "SubagentStart"
+  );
 }
 
 function isValidCodexHookPlacement(value: unknown): value is CodexHookPlacementAuthorization {
@@ -348,6 +443,7 @@ function isValidCodexHookPlacement(value: unknown): value is CodexHookPlacementA
   const placement = value as { kind?: unknown; event?: unknown };
   if (placement.kind === "boundary-context") return placement.event === "SessionStart";
   if (placement.kind === "action-context") return isActionContextEvent(placement.event);
+  if (placement.kind === "enforcing") return isEnforcingEvent(placement.event);
   if (placement.kind === "side-effect") {
     return CODEX_HOOK_EVENTS.includes(placement.event as CodexHookEvent);
   }

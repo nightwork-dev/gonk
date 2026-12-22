@@ -87,7 +87,53 @@ describe("runClaudeHook", () => {
     expect(out.hookSpecificOutput?.hookEventName).toBe("UserPromptSubmit");
   });
 
-  it("invokes turn_complete handlers through Claude's Stop hook", async () => {
+  it("tells a tool hook that the call failed", async () => {
+    const seen: unknown[] = [];
+    const out = await runClaudeHook(
+      {
+        id: "t",
+        handlers: {
+          after_tool: (ctx) => {
+            seen.push(ctx.hostEvent, ctx.toolError);
+            ctx.injectContext?.("Try the other path.");
+          },
+        },
+      },
+      {
+        specEvent: "after_tool",
+        authority: "action-context",
+        payload: { hook_event_name: "PostToolUseFailure", tool_name: "Bash", error: "exit 1" },
+      },
+    );
+    expect(seen).toEqual(["PostToolUseFailure", "exit 1"]);
+    expect(out).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PostToolUseFailure",
+        additionalContext: "Try the other path.",
+      },
+    });
+  });
+
+  it("merges an overwrite into the tool's input", async () => {
+    const out = await runClaudeHook(
+      { id: "t", handlers: { before_tool: () => ({ decision: "allow", overwrite: { limit: 5 } }) } },
+      {
+        specEvent: "before_tool",
+        authority: "enforcing",
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Read",
+          tool_input: { file: "a", limit: 900 },
+        },
+      },
+    );
+    expect(out.hookSpecificOutput).toMatchObject({
+      permissionDecision: "allow",
+      updatedInput: { file: "a", limit: 5 },
+    });
+  });
+
+  it("does not start another turn when a turn_complete handler injects context", async () => {
     let invoked = false;
     const spec: ExtensionSpec = {
       id: "t",
@@ -106,12 +152,7 @@ describe("runClaudeHook", () => {
     });
 
     expect(invoked).toBe(true);
-    expect(out).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "Stop",
-        additionalContext: "run the completion check",
-      },
-    });
+    expect(out).toEqual({});
   });
 
   it("invokes session_end handlers for side effects without emitting unsupported output", async () => {

@@ -213,6 +213,9 @@ export async function runAntigravityHook(
     cwd: resolvedWorkspace ?? identity?.workspaceRoot ?? "",
     ...(identity ? { sessionId: identity.conversationId, identity } : {}),
     ...(toolCall ? { toolCall } : {}),
+    ...(toolCall && typeof payload.error === "string" && payload.error
+      ? { toolError: payload.error }
+      : {}),
     workspacePaths,
     ...(typeof payload.transcriptPath === "string" ? { transcriptPath: payload.transcriptPath } : {}),
     ...(typeof payload.modelName === "string" ? { modelName: payload.modelName } : {}),

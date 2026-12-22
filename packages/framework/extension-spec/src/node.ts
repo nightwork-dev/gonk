@@ -294,6 +294,29 @@ export class PluginWriteBuffer {
   }
 }
 
+/** First symbolic link under `pluginRoot`, relative to it. Codex skips every
+ *  hook of a plugin whose folder holds one, so an installed plugin must be
+ *  bundled or copied with links resolved. */
+export function findPluginSymlink(pluginRoot: string): string | undefined {
+  const root = resolve(pluginRoot);
+  const pending = [root];
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    if (!safeLstat(dir)) continue;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const abs = join(dir, entry.name);
+      if (entry.isSymbolicLink()) return normalizeRel(relative(root, abs));
+      if (entry.isDirectory()) pending.push(abs);
+    }
+  }
+  return undefined;
+}
+
+/** A host plugin name for an npm package name: `@gonk/claude-x` → `claude-x`. */
+export function packageNameToPluginName(packageName: string): string {
+  return packageName.replace(/^@[^/]+\//, "");
+}
+
 export function pluginPath(pluginRoot: string, ...parts: string[]): string {
   return safeJoin(resolve(pluginRoot), join(...parts));
 }

@@ -102,37 +102,38 @@ describe("materializeClaudePlugin", () => {
     // standard hooks/hooks.json; referencing it here is a duplicate that makes
     // the whole hook load fail. The file is still written (asserted elsewhere).
     expect(pluginJson).toEqual({
-      name: "@gonk/claude-memory",
+      name: "claude-memory",
       version: "1.2.3",
       description: spec.description,
-      commands: "./commands/",
+      skills: "./skills/",
     });
   });
 
-  it("writes one bare command file and one file per non-gated verb, alphabetized", () => {
+  it("writes one skill for the command and one per non-gated verb", () => {
     const spec = buildFixtureSpec();
     materializeClaudePlugin({ spec, outDir });
 
-    const commandDir = join(outDir, "commands");
-    const files = readdirSync(commandDir).sort();
+    const skillsDir = join(outDir, "skills");
+    const files = readdirSync(skillsDir).sort();
     // Bare + recall + store + list — experimental-summarize is dropped via requires().
     expect(files).toEqual([
-      "memory-list.md",
-      "memory-recall.md",
-      "memory-store.md",
-      "memory.md",
+      "memory",
+      "memory-list",
+      "memory-recall",
+      "memory-store",
     ]);
 
-    const recall = readFileSync(join(commandDir, "memory-recall.md"), "utf8");
+    const recall = readFileSync(join(skillsDir, "memory-recall", "SKILL.md"), "utf8");
     expect(recall).toMatch(/^---\n/);
+    expect(recall).toContain("name: memory-recall");
     expect(recall).toContain(`argument-hint: <query>`);
     expect(recall).toContain("$ARGUMENTS");
-    expect(recall).toContain("# /memory recall");
+    expect(recall).toContain("# memory recall");
   });
 
   it("refuses to write outside the plugin root when a verb key traverses (`..`)", () => {
     const spec = buildFixtureSpec();
-    // A hostile/buggy spec: a verb key that climbs out of commands/ and the
+    // A hostile/buggy spec: a verb key that climbs out of skills/ and the
     // plugin root entirely. Names are only kebab-case by convention, never
     // validated, so this is reachable input.
     spec.command!.subcommands!["../../../../tmp/gonk-escape"] = {
@@ -143,7 +144,7 @@ describe("materializeClaudePlugin", () => {
     const escapeTarget = join(tmpdir(), "gonk-escape.md");
     if (existsSync(escapeTarget)) rmSync(escapeTarget, { force: true });
 
-    expect(() => materializeClaudePlugin({ spec, outDir })).toThrow(/escapes root/);
+    expect(() => materializeClaudePlugin({ spec, outDir })).toThrow(/Invalid skill id/);
     // The decisive assertion: nothing was written outside the plugin root.
     expect(existsSync(escapeTarget)).toBe(false);
   });
@@ -166,14 +167,14 @@ describe("materializeClaudePlugin", () => {
     rmSync(victim, { force: true });
   });
 
-  it("writes the bare command file with a verb listing that excludes gated verbs", () => {
+  it("lists each verb by the name a user types, without gated verbs", () => {
     const spec = buildFixtureSpec();
     materializeClaudePlugin({ spec, outDir });
 
-    const bare = readFileSync(join(outDir, "commands", "memory.md"), "utf8");
-    expect(bare).toContain("/memory recall");
-    expect(bare).toContain("/memory store");
-    expect(bare).toContain("/memory list");
+    const bare = readFileSync(join(outDir, "skills", "memory", "SKILL.md"), "utf8");
+    expect(bare).toContain("/claude-memory:memory-recall");
+    expect(bare).toContain("/claude-memory:memory-store");
+    expect(bare).toContain("/claude-memory:memory-list");
     expect(bare).not.toContain("experimental-summarize");
   });
 
@@ -217,8 +218,8 @@ describe("materializeClaudePlugin", () => {
     expect(sidecar).not.toBeNull();
     expect(sidecar!.specId).toBe("claude-memory");
     expect(sidecar!.written).toContain(".claude-plugin/plugin.json");
-    expect(sidecar!.written).toContain("commands/memory.md");
-    expect(sidecar!.written).toContain("commands/memory-recall.md");
+    expect(sidecar!.written).toContain("skills/memory/SKILL.md");
+    expect(sidecar!.written).toContain("skills/memory-recall/SKILL.md");
     expect(sidecar!.written).toContain("hooks/hooks.json");
     expect(sidecar!.written).toContain(".gonk-materialize.json");
     // Returned manifest matches the sidecar on disk.
@@ -228,10 +229,10 @@ describe("materializeClaudePlugin", () => {
   it("is idempotent: a second materialize produces the same files and contents", () => {
     const spec = buildFixtureSpec();
     const first = materializeClaudePlugin({ spec, outDir });
-    const beforeRecall = readFileSync(join(outDir, "commands", "memory-recall.md"), "utf8");
+    const beforeRecall = readFileSync(join(outDir, "skills", "memory-recall", "SKILL.md"), "utf8");
 
     const second = materializeClaudePlugin({ spec, outDir });
-    const afterRecall = readFileSync(join(outDir, "commands", "memory-recall.md"), "utf8");
+    const afterRecall = readFileSync(join(outDir, "skills", "memory-recall", "SKILL.md"), "utf8");
 
     expect(second.written).toEqual(first.written);
     expect(afterRecall).toEqual(beforeRecall);
@@ -240,7 +241,7 @@ describe("materializeClaudePlugin", () => {
   it("sweeps obsolete files when the spec changes between materializations", () => {
     const v1 = buildFixtureSpec();
     materializeClaudePlugin({ spec: v1, outDir });
-    expect(existsSync(join(outDir, "commands", "memory-store.md"))).toBe(true);
+    expect(existsSync(join(outDir, "skills", "memory-store", "SKILL.md"))).toBe(true);
 
     // v2: drops the `store` verb entirely.
     const v2: ExtensionSpec = {
@@ -253,8 +254,45 @@ describe("materializeClaudePlugin", () => {
       },
     };
     materializeClaudePlugin({ spec: v2, outDir });
-    expect(existsSync(join(outDir, "commands", "memory-store.md"))).toBe(false);
-    expect(existsSync(join(outDir, "commands", "memory-recall.md"))).toBe(true);
+    expect(existsSync(join(outDir, "skills", "memory-store", "SKILL.md"))).toBe(false);
+    expect(existsSync(join(outDir, "skills", "memory-recall", "SKILL.md"))).toBe(true);
+  });
+
+  it("removes the commands/ files an older version wrote", () => {
+    const spec = buildFixtureSpec();
+    materializeClaudePlugin({ spec, outDir });
+    mkdirSync(join(outDir, "commands"));
+    writeFileSync(join(outDir, "commands", "memory.md"), "old");
+    const sidecarPath = join(outDir, ".gonk-materialize.json");
+    const sidecar = JSON.parse(readFileSync(sidecarPath, "utf8"));
+    sidecar.written.push("commands/memory.md");
+    writeFileSync(sidecarPath, JSON.stringify(sidecar));
+
+    materializeClaudePlugin({ spec, outDir });
+    expect(existsSync(join(outDir, "commands"))).toBe(false);
+  });
+
+  it("reports a plugin name that Claude's validator refuses", () => {
+    const codes: string[] = [];
+    materializeClaudePlugin({
+      spec: buildFixtureSpec(),
+      outDir,
+      onDiagnostic: (d) => codes.push(d.code),
+    });
+    expect(codes).toContain("RESERVED_PLUGIN_NAME");
+  });
+
+  it("runs after_tool for calls that fail as well as calls that work", () => {
+    materializeClaudePlugin({
+      spec: {
+        id: "audit",
+        description: "Audit",
+        hooks: [{ event: "after_tool", authority: "side-effect" }],
+      },
+      outDir,
+    });
+    const hooks = JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8"));
+    expect(Object.keys(hooks.hooks).sort()).toEqual(["PostToolUse", "PostToolUseFailure"]);
   });
 
   it("omits hooks/hooks.json and the manifest hooks pointer when no hooks map", () => {
@@ -274,10 +312,10 @@ describe("materializeClaudePlugin", () => {
       readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
     );
     expect(pluginJson.hooks).toBeUndefined();
-    expect(pluginJson.commands).toBe("./commands/");
+    expect(pluginJson.skills).toBe("./skills/");
   });
 
-  it("omits commands directory when the spec has no slash command", () => {
+  it("omits the skills directory when the spec has no slash command", () => {
     const spec: ExtensionSpec = {
       id: "headless",
       description: "Tools-only extension, no slash command.",
@@ -285,11 +323,11 @@ describe("materializeClaudePlugin", () => {
     };
     materializeClaudePlugin({ spec, outDir });
 
-    expect(existsSync(join(outDir, "commands"))).toBe(false);
+    expect(existsSync(join(outDir, "skills"))).toBe(false);
     const pluginJson = JSON.parse(
       readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
     );
-    expect(pluginJson.commands).toBeUndefined();
+    expect(pluginJson.skills).toBeUndefined();
     // hooks/hooks.json IS written (Claude Code auto-loads it)...
     expect(existsSync(join(outDir, "hooks", "hooks.json"))).toBe(true);
     // ...but plugin.json must NOT reference it (referencing the auto-loaded
@@ -304,12 +342,12 @@ describe("materializeClaudePlugin", () => {
       outDir,
       commandPlacement: ({ verb }) => {
         if (verb === null) return "drop";
-        return { filename: `custom-${verb}.md`, body: `body for ${verb}` };
+        return { name: `custom-${verb}`, body: `body for ${verb}` };
       },
     });
-    const files = readdirSync(join(outDir, "commands")).sort();
-    expect(files).toEqual(["custom-list.md", "custom-recall.md", "custom-store.md"]);
-    expect(readFileSync(join(outDir, "commands", "custom-recall.md"), "utf8")).toContain(
+    const files = readdirSync(join(outDir, "skills")).sort();
+    expect(files).toEqual(["custom-list", "custom-recall", "custom-store"]);
+    expect(readFileSync(join(outDir, "skills", "custom-recall", "SKILL.md"), "utf8")).toContain(
       "body for recall",
     );
   });
@@ -495,9 +533,12 @@ describe("mcpServerEntry", () => {
     materializeClaudePlugin({
       spec: {
         id: "comms",
-        name: "@gonk/claude-comms",
+        name: "Gonk Comms",
         version: "1.5.0",
         description: "Cross-harness messaging.",
+        author: "Gonk Team",
+        repository: { type: "git", url: "https://github.com/example/comms.git" },
+        disabled: true,
         mcpServers: {
           comms: { transport: "http", url: "https://comms.example.com/mcp" },
         },
@@ -518,9 +559,13 @@ describe("mcpServerEntry", () => {
       readFileSync(join(outDir, ".claude-plugin", "plugin.json"), "utf8"),
     );
     expect(pluginJson).toEqual({
-      name: "@gonk/claude-comms",
+      name: "comms",
+      displayName: "Gonk Comms",
       version: "1.5.0",
       description: "Cross-harness messaging.",
+      author: { name: "Gonk Team" },
+      repository: "https://github.com/example/comms.git",
+      defaultEnabled: false,
       skills: "./skills/",
       mcpServers: "./.mcp.json",
     });
@@ -556,11 +601,11 @@ describe("unmaterializeClaudePlugin", () => {
 
     const { removed } = unmaterializeClaudePlugin({ outDir });
     expect(removed).toContain(".claude-plugin/plugin.json");
-    expect(removed).toContain("commands/memory.md");
+    expect(removed).toContain("skills/memory/SKILL.md");
     expect(removed).toContain("hooks/hooks.json");
 
     expect(existsSync(foreign)).toBe(true);
     expect(existsSync(join(outDir, ".claude-plugin", "plugin.json"))).toBe(false);
-    expect(existsSync(join(outDir, "commands"))).toBe(false);
+    expect(existsSync(join(outDir, "skills"))).toBe(false);
   });
 });

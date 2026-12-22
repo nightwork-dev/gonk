@@ -2,6 +2,7 @@ import type { ExtensionSpec, SlashCommandSpec, SubcommandSpec } from "@gonk/exte
 import type {
   MaterializationDiagnostic,
   MaterializationManifest,
+  PluginAuthor,
   PluginHookRuntime,
   PluginSkillSource,
   PluginSpec,
@@ -27,9 +28,9 @@ export interface MaterializeClaudeOptions {
   spec: ExtensionSpec | PluginSpec;
 
   /** Plugin root on disk. Required — the materializer writes inside this
-   *  directory. Caller is responsible for choosing where (e.g.
-   *  `~/.claude/plugins/cache/<spec.id>`). The directory will be created if
-   *  missing. */
+   *  directory. `resolveClaudePluginPlacement` names a folder Claude Code
+   *  loads from; a marketplace can also point at any folder. The directory
+   *  will be created if missing. */
   outDir: string;
 
   /** Package name to record in `plugin.json` (e.g. `"@gonk/claude-memory"`).
@@ -39,9 +40,9 @@ export interface MaterializeClaudeOptions {
   /** Version string recorded in `plugin.json`. Defaults to `"0.0.0"`. */
   version?: string;
 
-  /** Optional override of how each command/subcommand maps to a Claude
-   *  `commands/<file>.md`. Default flattens `/<name> <verb>` to
-   *  `<name>-<verb>.md`. */
+  /** Optional override of how each command/subcommand maps to a skill at
+   *  `skills/<name>/SKILL.md`, which users run as `/<plugin>:<name>`. Default
+   *  flattens `<name> <verb>` to `<name>-<verb>`. */
   commandPlacement?: CommandPlacementPolicy;
 
   /** Optional override of how hooks map to Claude hook events. Default uses
@@ -120,9 +121,9 @@ export type McpServerEntry = StdioClaudeMcpServerEntry | HttpClaudeMcpServerEntr
 // =============================================================================
 
 /** Result of placing a slash-command verb (or the bare command) into a Claude
- *  commands/*.md file. Returning `"drop"` skips materialization. */
+ *  skill. Returning `"drop"` skips materialization. */
 export type CommandPlacementResult =
-  | { filename: string; body: string; frontmatter?: CommandFrontmatter }
+  | { name: string; body: string; frontmatter?: CommandFrontmatter }
   | "drop";
 
 /** Input shape for the command placement function. `verb` is `null` for the
@@ -133,13 +134,14 @@ export interface CommandPlacementInput {
   verb: string | null;
   /** The verb's subcommand spec; `null` for the bare command. */
   subcommand: SubcommandSpec | null;
+  /** Plugin name Claude puts before every skill: `/<pluginName>:<skill>`. */
+  pluginName: string;
 }
 
-/** Decide where (and how) each command/verb is written as a Claude command
- *  markdown file. */
+/** Decide where (and how) each command/verb is written as a Claude skill. */
 export type CommandPlacementPolicy = (input: CommandPlacementInput) => CommandPlacementResult;
 
-/** Claude command frontmatter fields the materializer supports. Subset of
+/** Claude skill frontmatter fields the materializer supports. Subset of
  *  what Claude understands; we only emit keys with values. */
 export interface CommandFrontmatter {
   description?: string;
@@ -164,8 +166,8 @@ export type SpecHookEvent =
   | "after_tool"
   | "tool_complete";
 
-/** Claude hook event names. See
- *  https://docs.claude.com/en/docs/claude-code/hooks for the full set. */
+/** Claude hook event names Gonk places hooks on. See
+ *  https://code.claude.com/docs/en/hooks for the full set. */
 export type ClaudeHookEvent =
   | "SessionStart"
   | "SessionEnd"
@@ -173,6 +175,7 @@ export type ClaudeHookEvent =
   | "SubagentStop"
   | "PreToolUse"
   | "PostToolUse"
+  | "PostToolUseFailure"
   | "UserPromptSubmit"
   | "PreCompact"
   | "Notification"
@@ -183,6 +186,11 @@ export interface ClaudeHookCommand {
   type: "command";
   command: string;
   timeout?: number;
+  /** Run in the background without holding the turn. */
+  async?: boolean;
+  /** Run in the background and wake the session when the command exits 2. */
+  asyncRewake?: boolean;
+  statusMessage?: string;
 }
 
 export interface ClaudeHookMatcher {
@@ -222,9 +230,11 @@ export interface ClaudePluginManifest {
   name: string;
   version: string;
   description: string;
-  commands?: string;
-  agents?: string;
+  displayName?: string;
+  author?: PluginAuthor;
+  homepage?: string;
+  repository?: string;
+  defaultEnabled?: boolean;
   skills?: string;
-  hooks?: string;
   mcpServers?: string;
 }

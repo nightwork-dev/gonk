@@ -31,12 +31,13 @@ describe("materializeAntigravityPlugin", () => {
 
     const spec: PluginSpec = {
       id: "comms",
-      name: "gonk-comms",
+      name: "Gonk Comms",
       description: "Cross-harness messaging",
       mcpServers: {
         "gonk-comms": {
           command: "node",
           args: [join(outDir, "dist", "mcp-server.mjs")],
+          cwd: outDir,
           env: { GONK_HOST: "antigravity" },
         },
         "remote-comms": {
@@ -64,13 +65,18 @@ describe("materializeAntigravityPlugin", () => {
     expect(result.diagnostics).toEqual([]);
 
     const manifest = JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8")) as AntigravityPluginManifest;
-    expect(manifest).toEqual({ name: "gonk-comms", description: "Cross-harness messaging" });
+    expect(manifest).toEqual({
+      name: "comms",
+      displayName: "Gonk Comms",
+      description: "Cross-harness messaging",
+    });
     expect("author" in manifest).toBe(false); // never hardcoded
 
     const mcp = JSON.parse(readFileSync(join(outDir, "mcp_config.json"), "utf8")) as AntigravityMcpConfigFile;
     expect(mcp.mcpServers["gonk-comms"]).toEqual({
       command: "node",
       args: [join(outDir, "dist", "mcp-server.mjs")],
+      cwd: outDir,
       env: { GONK_HOST: "antigravity" },
     });
     expect(mcp.mcpServers["remote-comms"]).toEqual({ url: "http://127.0.0.1:4123/mcp" });
@@ -155,6 +161,6 @@ describe("materializeAntigravityPlugin", () => {
     ).toThrow();
 
     const manifest = JSON.parse(readFileSync(join(outDir, "plugin.json"), "utf8"));
-    expect(manifest.name).toBe("v1");
+    expect(manifest.displayName).toBe("v1");
   });
 });

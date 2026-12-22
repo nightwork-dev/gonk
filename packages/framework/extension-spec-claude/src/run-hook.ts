@@ -66,34 +66,42 @@ export interface ClaudeHookOutput {
     additionalContext?: string;
     permissionDecision?: "allow" | "deny" | "ask";
     permissionDecisionReason?: string;
+    /** Replaces the whole tool input. */
+    updatedInput?: Record<string, unknown>;
   };
 }
 
 /** Spec hook event → Claude hook event. Keep this aligned with the materializer's
  *  placement map so a generated hook always invokes its declared handler. */
-const SPEC_TO_CLAUDE_EVENT: Record<string, string> = {
-  session_start: "SessionStart",
-  session_end: "SessionEnd",
-  turn_complete: "Stop",
-  before_provider_request: "UserPromptSubmit",
-  user_prompt_submit: "UserPromptSubmit",
-  before_tool: "PreToolUse",
-  after_tool: "PostToolUse",
-  tool_complete: "PostToolUse",
+const SPEC_TO_CLAUDE_EVENTS: Record<string, readonly ClaudeHookEvent[]> = {
+  session_start: ["SessionStart"],
+  session_end: ["SessionEnd"],
+  turn_complete: ["Stop"],
+  before_provider_request: ["UserPromptSubmit"],
+  user_prompt_submit: ["UserPromptSubmit"],
+  before_tool: ["PreToolUse"],
+  after_tool: ["PostToolUse", "PostToolUseFailure"],
+  tool_complete: ["PostToolUse", "PostToolUseFailure"],
 };
 
-/** Claude accepts additionalContext on these mapped events. SessionEnd runs
- *  for cleanup/logging side effects only. */
+/** Events where context reaches the model without changing what happens next.
+ *  Claude also accepts it on `Stop`, but there it starts another turn, so a
+ *  handler that wants one returns `{ decision: "continue", reason }`. */
 const CONTEXT_OUTPUT_EVENTS = new Set([
   "SessionStart",
-  "Stop",
   "UserPromptSubmit",
   "PreToolUse",
   "PostToolUse",
+  "PostToolUseFailure",
 ]);
 
 /** Claude events that accept top-level `{ decision: "block", reason? }`. */
-const TOP_LEVEL_BLOCK_EVENTS = new Set(["Stop", "UserPromptSubmit", "PostToolUse"]);
+const TOP_LEVEL_BLOCK_EVENTS = new Set([
+  "Stop",
+  "UserPromptSubmit",
+  "PostToolUse",
+  "PostToolUseFailure",
+]);
 
 const VALID_AUTHORITIES = new Set<HookAuthority>([
   "boundary-context",
@@ -127,7 +135,14 @@ export async function runClaudeHook(
     maxContextChars?: number;
   },
 ): Promise<ClaudeHookOutput> {
-  const hookEventName = SPEC_TO_CLAUDE_EVENT[opts.specEvent] as ClaudeHookEvent | undefined;
+  const payload =
+    opts.payload && typeof opts.payload === "object" && !Array.isArray(opts.payload)
+      ? (opts.payload as Record<string, unknown>)
+      : {};
+  const hookEvents = SPEC_TO_CLAUDE_EVENTS[opts.specEvent] ?? [];
+  const hookEventName = payload.hook_event_name
+    ? hookEvents.find((event) => event === payload.hook_event_name)
+    : hookEvents[0];
   if (!hookEventName) return {};
   if (opts.authority !== undefined) {
     if (!VALID_AUTHORITIES.has(opts.authority)) return {};
@@ -135,19 +150,6 @@ export async function runClaudeHook(
     if (!descriptor || !descriptor.supportedAuthorities.includes(opts.authority)) {
       return {};
     }
-  }
-
-  const payload =
-    opts.payload && typeof opts.payload === "object" && !Array.isArray(opts.payload)
-      ? (opts.payload as Record<string, unknown>)
-      : {};
-
-  if (
-    typeof payload.hook_event_name === "string" &&
-    payload.hook_event_name.length > 0 &&
-    payload.hook_event_name !== hookEventName
-  ) {
-    return {};
   }
 
   const cwd = typeof payload.cwd === "string" ? payload.cwd : process.cwd();
@@ -165,6 +167,7 @@ export async function runClaudeHook(
   let blockReason: string | undefined;
   let preToolDecision: "allow" | "deny" | "ask" | undefined;
   let preToolReason: string | undefined;
+  let updatedInput: Record<string, unknown> | undefined;
 
   let returned: unknown;
 
@@ -181,6 +184,7 @@ export async function runClaudeHook(
       ...(typeof payload.session_id === "string" ? { sessionId: payload.session_id } : {}),
       ...(source !== undefined ? { source } : {}),
       ...(toolCall ? { toolCall } : {}),
+      ...(typeof payload.error === "string" ? { toolError: payload.error } : {}),
       rawEvent: payload,
       ...(allowContext && CONTEXT_OUTPUT_EVENTS.has(hookEventName)
         ? {
@@ -234,6 +238,10 @@ export async function runClaudeHook(
       } else if (decision === "allow") {
         preToolDecision = "allow";
         preToolReason = cleanReason;
+        const overwrite = (returned as { overwrite?: unknown }).overwrite;
+        if (overwrite && typeof overwrite === "object") {
+          updatedInput = { ...(payload.tool_input as object | undefined), ...overwrite };
+        }
       } else if (decision === "ask" || decision === "force_ask") {
         preToolDecision = "ask";
         preToolReason = cleanReason;
@@ -261,6 +269,7 @@ export async function runClaudeHook(
         hookEventName: "PreToolUse",
         permissionDecision: resolvedDecision,
         ...(resolvedReason !== undefined ? { permissionDecisionReason: resolvedReason } : {}),
+        ...(resolvedDecision === "allow" && updatedInput ? { updatedInput } : {}),
       };
     }
   } else if (blocked && allowEnforcing && TOP_LEVEL_BLOCK_EVENTS.has(hookEventName)) {

@@ -3,10 +3,10 @@ import { describe, expect, it } from "vitest";
 import { CODEX_HOST_PROFILE } from "../src/index.ts";
 
 describe("CODEX_HOST_PROFILE", () => {
-  it("declares codex as an out-of-process, observe-only, scoped-injection host with no native command surface", () => {
+  it("declares codex as an out-of-process, enforcing, scoped-injection host with no native command surface", () => {
     expect(CODEX_HOST_PROFILE).toEqual({
       host: "codex",
-      enforcement: "observe-only",
+      enforcement: "enforcing",
       injectionModel: "scoped",
       commandSurface: "none",
       scheduling: "none",

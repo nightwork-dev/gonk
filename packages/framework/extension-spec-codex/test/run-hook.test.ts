@@ -5,6 +5,11 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 import type { ExtensionSpec } from "@gonk/extension-spec";
+import type {
+  PortableHookContext,
+  PortableHookEvent,
+  PortableHookResult,
+} from "@gonk/extension-spec/plugin";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -27,6 +32,114 @@ beforeEach(() => {
 
 afterEach(() => {
   if (pluginRoot && existsSync(pluginRoot)) rmSync(pluginRoot, { recursive: true, force: true });
+});
+
+describe("runCodexHook enforcing hooks", () => {
+  // Codex fails a hook that answers in any other shape, so these are exact.
+  const ask = (
+    event: "PreToolUse" | "PostToolUse" | "UserPromptSubmit" | "Stop",
+    result: PortableHookResult,
+    extra: Record<string, unknown> = {},
+    context?: string,
+  ) => {
+    const specEvent = {
+      PreToolUse: "before_tool",
+      PostToolUse: "after_tool",
+      UserPromptSubmit: "user_prompt_submit",
+      Stop: "turn_complete",
+    }[event] as PortableHookEvent;
+    return runCodexHook(
+      {
+        id: "guard",
+        handlers: {
+          [specEvent]: (ctx: PortableHookContext) => {
+            if (context) ctx.injectContext?.(context);
+            return result;
+          },
+        },
+      },
+      {
+        specEvent,
+        placement: { kind: "enforcing", event },
+        payload: { hook_event_name: event, ...extra },
+      },
+    );
+  };
+
+  it("has no opinion when the handler returns nothing or a bare allow", async () => {
+    expect(await ask("PreToolUse", undefined)).toEqual({});
+    expect(await ask("PreToolUse", { decision: "allow" })).toEqual({});
+  });
+
+  it("denies a tool call, always with a reason", async () => {
+    expect(await ask("PreToolUse", { decision: "deny", reason: "Read only." })).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "Read only.",
+      },
+    });
+    const bare = await ask("PreToolUse", { decision: "deny" } as PortableHookResult);
+    expect(bare).toMatchObject({
+      hookSpecificOutput: { permissionDecisionReason: expect.stringMatching(/\S/) },
+    });
+  });
+
+  it("denies when the handler asks for a person, because a Codex hook cannot ask", async () => {
+    expect(await ask("PreToolUse", { decision: "ask", reason: "Deletes files." })).toMatchObject({
+      hookSpecificOutput: {
+        permissionDecision: "deny",
+        permissionDecisionReason: "Needs the user's approval. Deletes files.",
+      },
+    });
+  });
+
+  it("rewrites a tool's input", async () => {
+    expect(
+      await ask(
+        "PreToolUse",
+        { decision: "allow", overwrite: { limit: 5 } },
+        { tool_input: { file: "a", limit: 900 } },
+      ),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+        updatedInput: { file: "a", limit: 5 },
+      },
+    });
+  });
+
+  it("blocks a prompt or a tool result", async () => {
+    for (const event of ["UserPromptSubmit", "PostToolUse"] as const) {
+      expect(await ask(event, { decision: "deny", reason: "No." })).toEqual({
+        decision: "block",
+        reason: "No.",
+      });
+    }
+  });
+
+  it("keeps a turn going once, not forever", async () => {
+    const more = { decision: "continue", reason: "Run the tests." } as const;
+    expect(await ask("Stop", more)).toEqual({ decision: "block", reason: "Run the tests." });
+    expect(await ask("Stop", more, { stop_hook_active: true })).toEqual({});
+  });
+
+  it("keeps a denial when the context beside it is too long", async () => {
+    const out = await ask(
+      "PreToolUse",
+      { decision: "deny", reason: "No." },
+      {},
+      "x".repeat(MAX_BOUNDARY_CONTEXT_CHARS + 1),
+    );
+    expect(out).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "No.",
+      },
+    });
+  });
 });
 
 describe("runCodexHook", () => {

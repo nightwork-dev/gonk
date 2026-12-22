@@ -16,6 +16,7 @@ import type {
 /** Root-level `plugin.json` manifest read by Antigravity native plugin discovery. */
 export interface AntigravityPluginManifest {
   readonly name: string;
+  readonly displayName?: string;
   readonly version?: string;
   readonly description?: string;
   readonly author?: string | { readonly name: string; readonly url?: string };
@@ -29,6 +30,7 @@ export type AntigravityMcpServerEntry =
   | {
       readonly command: string;
       readonly args?: readonly string[];
+      readonly cwd?: string;
       readonly env?: Readonly<Record<string, string>>;
     }
   | {

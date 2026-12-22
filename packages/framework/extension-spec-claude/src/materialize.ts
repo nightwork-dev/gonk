@@ -5,6 +5,7 @@ import {
   assertValidPluginId,
   finalizeMaterialization,
   materializePluginSkills,
+  packageNameToPluginName,
   pluginPath,
   PluginWriteBuffer,
   readMaterializationManifest,
@@ -31,6 +32,7 @@ import type {
   ClaudeHooksFile,
   ClaudePluginManifest,
   CommandFrontmatter,
+  CommandPlacementResult,
   MaterializationManifest,
   MaterializeClaudeOptions,
   McpServerEntry,
@@ -50,6 +52,11 @@ const MCP_FILE = ".mcp.json";
 const DEFAULT_DISPATCH_BINARY = "gonk-claude-hook";
 const UNSAFE_RUNNER_PATH_RE = /["`$\\\r\n]/;
 
+/** Names `claude plugin validate` refuses. Claude Code still loads them. */
+const RESERVED_NAME_RE =
+  /^(claude|anthropic|anthropics|cc-plugin)-|^(claude|anthropic|anthropics)$/;
+
+// `commands` stays owned so a rebuild removes the files older versions wrote.
 const OWNERSHIP: SweepOwnership = {
   ownedDirs: new Set([MANIFEST_DIR, COMMANDS_DIR, SKILLS_DIR, HOOKS_DIR]),
   ownedRootFiles: new Set([MCP_FILE]),
@@ -71,7 +78,8 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
 
   const pluginSpec = isPluginSpec(opts.spec) ? opts.spec : undefined;
   const legacySpec = !pluginSpec ? (opts.spec as ExtensionSpec) : undefined;
-  const packageName = opts.packageName ?? pluginSpec?.name ?? opts.spec.id;
+  const packageName = opts.packageName ?? opts.spec.id;
+  const pluginName = packageNameToPluginName(packageName);
   const version = opts.version ?? pluginSpec?.version ?? "0.0.0";
   const dispatchBinary = resolveDispatchBinary(opts, pluginRoot);
   const commandPlacement = opts.commandPlacement ?? defaultCommandPlacement;
@@ -79,7 +87,15 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
 
   const mcpServers = buildMcpServersPayload(opts, pluginSpec);
   const skills = opts.skills ?? pluginSpec?.skills;
-  const hasSkills = Boolean(skills && skills.length > 0);
+  if (RESERVED_NAME_RE.test(pluginName)) {
+    const diagnostic: MaterializationDiagnostic = {
+      severity: "warning",
+      code: "RESERVED_PLUGIN_NAME",
+      message: `'claude plugin validate' refuses the plugin name '${pluginName}': the prefix is reserved.`,
+    };
+    opts.onDiagnostic?.(diagnostic);
+    if (opts.strict === true) throw new Error(diagnostic.message);
+  }
   const hooksFile = buildHooksFile(opts, hookPlacement, opts.spec.id, dispatchBinary);
 
   const previous = readPreviousWrittenPaths(pluginRoot);
@@ -88,10 +104,10 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
   // 1. plugin.json
   const manifest = buildPluginManifest({
     spec: opts.spec,
-    packageName,
+    pluginName,
     version,
-    hasCommands: Boolean(legacySpec?.command),
-    hasSkills,
+    pluginSpec,
+    hasSkills: Boolean(skills?.length || legacySpec?.command),
     hasMcp: mcpServers !== undefined,
   });
   buffer.writeJson(join(MANIFEST_DIR, MANIFEST_FILE), manifest);
@@ -101,26 +117,20 @@ export function materializeClaudePlugin(opts: MaterializeClaudeOptions): Materia
     buffer.writeJson(MCP_FILE, { mcpServers });
   }
 
-  // 2. commands/*.md
+  // 2. the command and its verbs, one skill each
   if (legacySpec?.command) {
     const cmd = legacySpec.command;
-    const bare = commandPlacement({ command: cmd, verb: null, subcommand: null });
+    const bare = commandPlacement({ command: cmd, verb: null, subcommand: null, pluginName });
     if (bare !== "drop") {
-      buffer.writeText(
-        join(COMMANDS_DIR, bare.filename),
-        renderMarkdown(bare.frontmatter, bare.body),
-      );
+      writeCommandSkill(buffer, bare);
     }
     const subs = Object.entries(cmd.subcommands ?? {})
       .filter(([, sub]) => sub.requires?.() !== false)
       .sort(([a], [b]) => a.localeCompare(b));
     for (const [verb, subcommand] of subs) {
-      const result = commandPlacement({ command: cmd, verb, subcommand });
+      const result = commandPlacement({ command: cmd, verb, subcommand, pluginName });
       if (result === "drop") continue;
-      buffer.writeText(
-        join(COMMANDS_DIR, result.filename),
-        renderMarkdown(result.frontmatter, result.body),
-      );
+      writeCommandSkill(buffer, result);
     }
   }
 
@@ -192,18 +202,26 @@ function resolveDispatchBinary(opts: MaterializeClaudeOptions, pluginRoot: strin
 
 function buildPluginManifest(args: {
   spec: MaterializeClaudeOptions["spec"];
-  packageName: string;
+  pluginName: string;
   version: string;
-  hasCommands: boolean;
+  pluginSpec: PluginSpec | undefined;
   hasSkills: boolean;
   hasMcp: boolean;
 }): ClaudePluginManifest {
+  const { pluginSpec } = args;
+  const { author, repository } = pluginSpec ?? {};
   const manifest: ClaudePluginManifest = {
-    name: args.packageName,
+    name: args.pluginName,
     version: args.version,
     description: args.spec.description,
+    ...(pluginSpec?.name !== undefined ? { displayName: pluginSpec.name } : {}),
+    ...(author !== undefined ? { author: typeof author === "string" ? { name: author } : author } : {}),
+    ...(pluginSpec?.homepage !== undefined ? { homepage: pluginSpec.homepage } : {}),
+    ...(repository !== undefined
+      ? { repository: typeof repository === "string" ? repository : repository.url }
+      : {}),
+    ...(pluginSpec?.disabled ? { defaultEnabled: false } : {}),
   };
-  if (args.hasCommands) manifest.commands = `./${COMMANDS_DIR}/`;
   if (args.hasSkills) manifest.skills = `./${SKILLS_DIR}/`;
   // NB: do NOT set manifest.hooks for the standard hooks/hooks.json — Claude Code
   // auto-loads that file, so referencing it here is a DUPLICATE and makes the
@@ -289,23 +307,23 @@ function buildHooksFile(
     for (const binding of bindings) {
       const resolved = resolveClaudeHookBinding(binding);
       diagnostics.push(...resolved.diagnostics);
-      if (!resolved.hostEvent) continue;
-      const list = (grouped[resolved.hostEvent] ??= []);
-      list.push({
-        matcher: binding.matcher ?? "*",
-        hooks: [
-          {
-            type: "command",
-            command: [
-              dispatchBinary,
-              shellQuote(specId),
-              shellQuote(binding.event),
-              shellQuote(binding.authority),
-            ].join(" "),
-            timeout: binding.timeoutSeconds ?? 5,
-          },
-        ],
-      });
+      for (const hostEvent of resolved.hostEvents) {
+        (grouped[hostEvent] ??= []).push({
+          matcher: binding.matcher ?? "*",
+          hooks: [
+            {
+              type: "command",
+              command: [
+                dispatchBinary,
+                shellQuote(specId),
+                shellQuote(binding.event),
+                shellQuote(binding.authority),
+              ].join(" "),
+              timeout: binding.timeoutSeconds ?? 5,
+            },
+          ],
+        });
+      }
     }
     for (const d of diagnostics) {
       opts.onDiagnostic?.(d);
@@ -339,17 +357,24 @@ function buildHooksFile(
   return { description: `gonk-materialized hooks for ${spec.id}`, hooks };
 }
 
+function writeCommandSkill(
+  buffer: PluginWriteBuffer,
+  skill: Exclude<CommandPlacementResult, "drop">,
+): void {
+  assertValidPluginId(skill.name, "skill");
+  buffer.writeText(
+    join(SKILLS_DIR, skill.name, "SKILL.md"),
+    renderMarkdown({ ...skill.frontmatter, name: skill.name }, skill.body),
+  );
+}
+
 function hasAnyHook(file: ClaudeHooksFile): boolean {
   return Object.keys(file.hooks).length > 0;
 }
 
-function renderMarkdown(frontmatter: CommandFrontmatter | undefined, body: string): string {
-  if (!frontmatter || Object.keys(frontmatter).length === 0) {
-    return body.endsWith("\n") ? body : `${body}\n`;
-  }
+function renderMarkdown(frontmatter: CommandFrontmatter & { name: string }, body: string): string {
   const lines: string[] = ["---"];
-  for (const key of Object.keys(frontmatter).sort()) {
-    const value = (frontmatter as Record<string, unknown>)[key];
+  for (const [key, value] of Object.entries(frontmatter).sort(([a], [b]) => a.localeCompare(b))) {
     if (value === undefined) continue;
     lines.push(`${key}: ${serializeFrontmatterValue(value)}`);
   }

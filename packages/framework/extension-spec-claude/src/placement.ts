@@ -27,58 +27,44 @@ import type {
 // Provider-specific plugin placement resolution
 // =============================================================================
 
-/** Resolve where Claude Code discovers and enables a plugin.
+/** Resolve the folder Claude Code loads a plugin from in place: a plugin saved
+ *  under a skills directory needs no marketplace and no install step, and loads
+ *  as `<name>@skills-dir`.
  *
- *  - `scope: "project"` → `<workspaceRoot>/.claude/plugins/<pluginId>`
- *    (with settings at `<workspaceRoot>/.claude/settings.json` and explicit
- *    `loadArgs: ["--plugin-dir", pluginDir]`, since Claude Code loads local
- *    unregistered plugin directories via `--plugin-dir` or marketplace
- *    registration rather than auto-scanning `.claude/plugins/`).
- *  - `scope: "user"` → `<claudeConfigDir>/plugins/cache/<pluginId>`
- *    (with settings at `<claudeConfigDir>/settings.json` and registry at
- *    `<claudeConfigDir>/plugins/installed_plugins.json`), where
+ *  - `scope: "project"` → `<workspaceRoot>/.claude/skills/<pluginId>`
+ *  - `scope: "user"` → `<claudeConfigDir>/skills/<pluginId>`, where
  *    `claudeConfigDir` comes from `providerConfigRoot`, then
  *    `env.CLAUDE_CONFIG_DIR`, then `env.HOME/.claude`, then `~/.claude`.
  *
- *  This target governs plugin artifact discovery ONLY — never Gonk's shared
- *  state storage (`@gonk/store/host-storage`). */
+ *  Claude Code owns `plugins/cache/` and never scans a project's
+ *  `.claude/plugins/`, so neither is a place to write. This target governs
+ *  plugin discovery only, never Gonk's shared state storage
+ *  (`@gonk/store/host-storage`). */
 export const resolveClaudePluginPlacement: PluginPlacementResolver = (
   input: ProviderPlacementInput,
 ): ResolvedPluginPlacement => {
   assertValidPluginId(input.pluginId, "Claude plugin");
 
-  if (input.scope === "project") {
-    const workspaceRoot = input.workspaceRoot?.trim();
-    if (!workspaceRoot) {
-      throw new Error("Project-scoped Claude placement requires `workspaceRoot`");
-    }
-    const resolvedWorkspace = resolve(workspaceRoot);
-    const discoveryRoot = join(resolvedWorkspace, ".claude", "plugins");
-    const pluginDir = pluginPath(discoveryRoot, input.pluginId);
-    return {
-      host: "claude",
-      scope: "project",
-      discoveryRoot,
-      pluginDir,
-      enablementPath: join(resolvedWorkspace, ".claude", "settings.json"),
-      loadArgs: ["--plugin-dir", pluginDir],
-    };
+  const workspaceRoot = input.workspaceRoot?.trim();
+  if (input.scope === "project" && !workspaceRoot) {
+    throw new Error("Project-scoped Claude placement requires `workspaceRoot`");
   }
-
   const env = input.env ?? process.env;
-  const claudeConfigDir = resolve(
-    input.providerConfigRoot?.trim() ||
-      env.CLAUDE_CONFIG_DIR?.trim() ||
-      (env.HOME?.trim() ? join(env.HOME.trim(), ".claude") : join(homedir(), ".claude")),
-  );
-  const discoveryRoot = join(claudeConfigDir, "plugins", "cache");
+  const configDir =
+    input.scope === "project"
+      ? join(resolve(workspaceRoot!), ".claude")
+      : resolve(
+          input.providerConfigRoot?.trim() ||
+            env.CLAUDE_CONFIG_DIR?.trim() ||
+            join(env.HOME?.trim() || homedir(), ".claude"),
+        );
+  const discoveryRoot = join(configDir, "skills");
   return {
     host: "claude",
-    scope: "user",
+    scope: input.scope,
     discoveryRoot,
     pluginDir: pluginPath(discoveryRoot, input.pluginId),
-    enablementPath: join(claudeConfigDir, "settings.json"),
-    registryPath: join(claudeConfigDir, "plugins", "installed_plugins.json"),
+    enablementPath: join(configDir, "settings.json"),
   };
 };
 
@@ -86,21 +72,24 @@ export const resolveClaudePluginPlacement: PluginPlacementResolver = (
 // Default command placement
 // =============================================================================
 
-/** Default mapping from `<SlashCommandSpec, verb>` to a Claude command file. */
+/** Default mapping from `<SlashCommandSpec, verb>` to a Claude skill. */
 export const defaultCommandPlacement: CommandPlacementPolicy = (input) => {
-  const { command, verb, subcommand } = input;
-  if (verb === null) return bareCommandFile(command);
+  const { command, verb, subcommand, pluginName } = input;
+  if (verb === null) return bareCommandSkill(command, pluginName);
   if (!subcommand) return "drop";
-  return verbCommandFile(command.name, verb, subcommand);
+  return verbSkill(command.name, verb, subcommand);
 };
 
-function bareCommandFile(command: CommandPlacementInput["command"]): CommandPlacementResult {
+function bareCommandSkill(
+  command: CommandPlacementInput["command"],
+  pluginName: string,
+): CommandPlacementResult {
   const verbs = Object.entries(command.subcommands ?? {})
     .filter(([, sub]) => sub.requires?.() !== false)
-    .map(([verb, sub]) => `- \`/${command.name} ${verb}\` — ${sub.description}`);
+    .map(([verb, sub]) => `- \`/${pluginName}:${command.name}-${verb}\` — ${sub.description}`);
 
   const body = [
-    `# /${command.name}`,
+    `# ${command.name}`,
     "",
     command.description,
     "",
@@ -117,13 +106,13 @@ function bareCommandFile(command: CommandPlacementInput["command"]): CommandPlac
   };
 
   return {
-    filename: `${command.name}.md`,
+    name: command.name,
     body,
     frontmatter,
   };
 }
 
-function verbCommandFile(
+function verbSkill(
   commandName: string,
   verb: string,
   subcommand: NonNullable<CommandPlacementInput["subcommand"]>,
@@ -135,7 +124,7 @@ function verbCommandFile(
     .join(" ");
 
   const body = [
-    `# /${commandName} ${verb}`,
+    `# ${commandName} ${verb}`,
     "",
     subcommand.description,
     "",
@@ -160,7 +149,7 @@ function verbCommandFile(
   if (positionalHint) frontmatter["argument-hint"] = positionalHint;
 
   return {
-    filename: `${commandName}-${verb}.md`,
+    name: `${commandName}-${verb}`,
     body,
     frontmatter,
   };
@@ -178,8 +167,8 @@ const SPEC_TO_CLAUDE_EVENTS: Record<string, ClaudeHookEvent[]> = {
   before_provider_request: ["UserPromptSubmit"],
   user_prompt_submit: ["UserPromptSubmit"],
   before_tool: ["PreToolUse"],
-  after_tool: ["PostToolUse"],
-  tool_complete: ["PostToolUse"],
+  after_tool: ["PostToolUse", "PostToolUseFailure"],
+  tool_complete: ["PostToolUse", "PostToolUseFailure"],
 };
 
 export const defaultHookPlacement: HookPlacementPolicy = (input) => {
@@ -201,18 +190,21 @@ function buildDispatchCommand(input: HookPlacementInput): ClaudeHookCommand {
 // Portable hook binding validation for declarative PluginSpec
 // =============================================================================
 
-const PORTABLE_TO_CLAUDE_EVENT: Readonly<Partial<Record<PortableHookEvent, ClaudeHookEvent>>> = {
-  session_start: "SessionStart",
-  session_end: "SessionEnd",
-  user_prompt_submit: "UserPromptSubmit",
-  before_tool: "PreToolUse",
-  after_tool: "PostToolUse",
-  turn_complete: "Stop",
+const PORTABLE_TO_CLAUDE_EVENTS: Readonly<
+  Partial<Record<PortableHookEvent, readonly ClaudeHookEvent[]>>
+> = {
+  session_start: ["SessionStart"],
+  session_end: ["SessionEnd"],
+  user_prompt_submit: ["UserPromptSubmit"],
+  before_tool: ["PreToolUse"],
+  after_tool: ["PostToolUse", "PostToolUseFailure"],
+  turn_complete: ["Stop"],
 };
 
 export interface ClaudeHookBindingResolution {
   readonly binding: PortableHookBinding;
-  readonly hostEvent?: ClaudeHookEvent;
+  /** Every Claude event the binding is written under; empty when unsupported. */
+  readonly hostEvents: readonly ClaudeHookEvent[];
   readonly diagnostics: readonly MaterializationDiagnostic[];
 }
 
@@ -222,7 +214,8 @@ export function resolveClaudeHookBinding(
   binding: PortableHookBinding,
 ): ClaudeHookBindingResolution {
   const diagnostics: MaterializationDiagnostic[] = [];
-  const hostEvent = PORTABLE_TO_CLAUDE_EVENT[binding.event];
+  const hostEvents = PORTABLE_TO_CLAUDE_EVENTS[binding.event] ?? [];
+  const hostEvent = hostEvents[0];
   if (!hostEvent) {
     diagnostics.push({
       severity: binding.authority === "enforcing" ? "error" : "warning",
@@ -231,7 +224,7 @@ export function resolveClaudeHookBinding(
       event: binding.event,
       authority: binding.authority,
     });
-    return { binding, diagnostics };
+    return { binding, hostEvents: [], diagnostics };
   }
 
   const descriptor = CLAUDE_HOOK_DESCRIPTORS[hostEvent];
@@ -244,8 +237,8 @@ export function resolveClaudeHookBinding(
       event: binding.event,
       authority: binding.authority,
     });
-    return { binding, diagnostics };
+    return { binding, hostEvents: [], diagnostics };
   }
 
-  return { binding, hostEvent, diagnostics };
+  return { binding, hostEvents, diagnostics };
 }

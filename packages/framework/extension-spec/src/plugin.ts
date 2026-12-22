@@ -130,6 +130,8 @@ export type HookCadence =
  *  - `boundary-context`: may inject model-visible context at session boundaries.
  *  - `action-context`: may inject context during an active turn (explicit opt-in).
  *  - `enforcing`: may veto, gate, rewrite args, terminate, or force-continue.
+ *    A handler that throws or times out decides nothing, so the call goes ahead:
+ *    use this to steer an agent, and a sandbox to contain one.
  *  - `side-effect`: observe-only; runner discards any context or decision output. */
 export type HookAuthority = "boundary-context" | "action-context" | "enforcing" | "side-effect";
 
@@ -175,6 +177,9 @@ export interface PortableHookContext {
   readonly source?: string;
   /** Tool call details on `before_tool` / `after_tool` events. */
   readonly toolCall?: PortableToolCall;
+  /** Error text when `after_tool` reports a call that failed, on hosts that
+   *  say so (Claude Code, Antigravity). */
+  readonly toolError?: string;
   /** Raw parsed host payload for host-specific metadata access. */
   readonly rawEvent: Record<string, unknown>;
   /** Inject model-visible context. Present only when the binding's authority
@@ -182,7 +187,12 @@ export interface PortableHookContext {
   readonly injectContext?: (text: string) => void;
 }
 
-/** Typed enforcement decision returned by an `enforcing` hook handler. */
+/** Typed enforcement decision returned by an `enforcing` hook handler.
+ *
+ *  Return nothing to have no opinion: the host's own permission rules decide.
+ *  `allow` is stronger. It approves the call, and Claude Code and Antigravity
+ *  then skip the prompt the user would have seen. `overwrite` is merged over
+ *  the call's arguments. Codex cannot ask, so `ask` becomes a denial there. */
 export type PortableHookResult =
   | void
   | {
@@ -261,7 +271,9 @@ export interface MaterializationDiagnostic {
     | "UNSUPPORTED_HOOK_AUTHORITY"
     | "UNSUPPORTED_MCP_FIELD"
     | "HOOK_PERSISTS_INJECTION"
-    | "MISSING_HOOK_RUNNER";
+    | "MISSING_HOOK_RUNNER"
+    | "RESERVED_PLUGIN_NAME"
+    | "SYMLINK_DISABLES_HOOKS";
   readonly message: string;
   readonly event?: PortableHookEvent;
   readonly authority?: HookAuthority;
@@ -290,6 +302,50 @@ export interface LegacyExtensionSpecLike {
   readonly description: string;
   readonly defaultEnabled?: boolean;
   readonly hooks?: Readonly<Record<string, unknown>>;
+  readonly command?: PluginCommandLike;
+}
+
+/** Structural subset of `SlashCommandSpec` that `commandSkill` reads. */
+export interface PluginCommandLike {
+  readonly name: string;
+  readonly description: string;
+  readonly subcommands?: Readonly<
+    Record<string, { readonly description: string; readonly requires?: () => boolean }>
+  >;
+}
+
+/** One skill that teaches a model a spec's command and its verbs. Skills are the
+ *  one command surface that Claude Code, Codex and Antigravity plugins share. */
+export function commandSkill(spec: {
+  readonly description: string;
+  readonly command: PluginCommandLike;
+}): Extract<PluginSkillSource, { kind: "inline" }> {
+  const { command } = spec;
+  const verbs = Object.entries(command.subcommands ?? {})
+    .filter(([, verb]) => verb.requires?.() !== false)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, verb]) => `- ${name}: ${verb.description}`);
+  return {
+    kind: "inline",
+    name: `gonk-${command.name}`,
+    description: command.description || spec.description,
+    body: [
+      `# ${toDisplayName(command.name)}`,
+      "",
+      spec.description,
+      "",
+      ...(verbs.length > 0 ? ["Available verbs:", "", ...verbs, ""] : []),
+      "Use this plugin's MCP tools to carry them out.",
+    ].join("\n"),
+  };
+}
+
+export function toDisplayName(id: string): string {
+  return id
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 const LEGACY_HOOK_MAP: Readonly<
@@ -318,6 +374,7 @@ export function pluginSpecFromExtensionSpec(
     description: spec.description,
     ...(spec.defaultEnabled === false ? { disabled: true } : {}),
     ...(derivedHooks.length > 0 ? { hooks: derivedHooks } : {}),
+    ...(spec.command ? { skills: [commandSkill({ description: spec.description, command: spec.command })] } : {}),
     ...overrides,
   };
 }
