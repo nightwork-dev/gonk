@@ -67,9 +67,18 @@ construction rather than at the first write.
 Version 0.14 uses Mirk 0.16, which stores SQLite files in a newer format
 (format 4). A file is upgraded when 0.14 first opens it, and an older Gonk
 cannot open it afterwards. Before the upgrade, `@gonk/store` copies the file to
-`<file>.before-format-4.<time>` beside it. To go back, stop every process that
-uses the file and put the copy in its place. Changes made after the upgrade are
-not in the copy.
+`<file>.before-format-4.<time>` beside it.
+
+To go back to an older version:
+
+1. Stop every process that uses the file.
+2. Delete `<file>-wal` and `<file>-shm` if they exist. A process that was killed
+   leaves them behind, and SQLite would write their newer contents into the file
+   you restore.
+3. Copy the saved file over `<file>`. Keep the original until you have checked
+   the result.
+
+Changes made after the upgrade are not in the copy.
 
 Programs that share a state file should move to 0.14 together. A process that
 already has the file open keeps working until it restarts.

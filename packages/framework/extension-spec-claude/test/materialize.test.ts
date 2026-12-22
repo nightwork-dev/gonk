@@ -521,6 +521,22 @@ describe("mcpServerEntry", () => {
     }
   });
 
+  it("runs the plugin's own hook runner when it has one", () => {
+    const command = () =>
+      Object.values(
+        JSON.parse(readFileSync(join(outDir, "hooks", "hooks.json"), "utf8")).hooks as Record<
+          string,
+          { hooks: { command: string }[] }[]
+        >,
+      )[0]![0]!.hooks[0]!.command;
+    materializeClaudePlugin({ spec: buildFixtureSpec(), outDir });
+    expect(command()).toMatch(/^gonk-claude-hook /);
+    mkdirSync(join(outDir, "dist"), { recursive: true });
+    writeFileSync(join(outDir, "dist", "hook-runner.mjs"), "");
+    materializeClaudePlugin({ spec: buildFixtureSpec(), outDir });
+    expect(command()).toMatch(/^node "\$\{CLAUDE_PLUGIN_ROOT\}\/dist\/hook-runner\.mjs" /);
+  });
+
   it("supports hookRunnerPath (and rejects shell metacharacters) and declarative PluginSpec", () => {
     expect(() =>
       materializeClaudePlugin({

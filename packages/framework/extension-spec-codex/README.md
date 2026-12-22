@@ -71,11 +71,12 @@ A `PluginSpec` can also bind `enforcing` hooks. The handler returns a decision:
 
 | Codex event | `deny` | `allow` with `overwrite` | `ask` | `continue` |
 |---|---|---|---|---|
-| `PreToolUse` | refuses the call | rewrites the tool's input | refuses the call, because a Codex hook cannot ask | nothing |
-| `UserPromptSubmit`, `PostToolUse` | blocks the prompt or the result | nothing | nothing | nothing |
+| `PreToolUse` | refuses the call | rewrites the tool's input | refuses the call | nothing |
+| `UserPromptSubmit` | blocks the prompt | nothing | blocks the prompt | nothing |
+| `PostToolUse` | blocks the result | nothing | nothing | nothing |
 | `Stop` | nothing | nothing | nothing | keeps the turn going, once |
 
-A plain `allow` leaves the decision to Codex. `SessionEnd` hooks get at most three seconds.
+A plain `allow` leaves the decision to Codex. A Codex hook cannot ask, so `ask` refuses. `SessionEnd` hooks get at most three seconds.
 
 Handler stdout (`console.log`, `console.info`, `console.debug`, `process.stdout.write`) is suppressed during evaluation and execution so Codex's JSON hook channel stays clean; stderr remains available for diagnostics.
 

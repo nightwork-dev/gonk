@@ -489,11 +489,11 @@ export function unmaterializeWithSidecar(args: {
 // =============================================================================
 
 export function needsFrontmatterQuoting(value: string): boolean {
-  if (value.length === 0) return true;
-  if (/^[\s'"`]/.test(value) || /\s$/.test(value)) return true;
-  if (/^[!&*|>%@`#?\-\[\]{}]/.test(value)) return true;
-  if (/:\s/.test(value) || /[\r\n]/.test(value)) return true;
-  return false;
+  // Plain only when YAML can read it as nothing but this text: `a #1` would
+  // lose its end, and `42`, `null` or `yes` would change type.
+  if (!/^[A-Za-z/<][^\r\n]*$/.test(value) || /\s$/.test(value)) return true;
+  if (/:(\s|$)/.test(value) || /\s#/.test(value)) return true;
+  return /^(null|true|false|yes|no|on|off|y|n)$/i.test(value);
 }
 
 export function serializeFrontmatterValue(value: unknown): string {

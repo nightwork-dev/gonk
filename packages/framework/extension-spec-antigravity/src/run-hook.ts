@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -34,6 +34,12 @@ import type {
 // Adapter-owned continuation loop guard (shared by Stop and PostInvocation)
 // =============================================================================
 
+// In the owner's home: other users can write to a shared temporary folder.
+function defaultStopGuardDir(env: Readonly<Record<string, string | undefined>> = process.env) {
+  const home = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
+  return join(home, ".agents", "gonk", "antigravity-stop-guard");
+}
+
 export interface StopContinuationGuard {
   /** Return true if a continuation is allowed for `turnKey` and record it.
    *  When `sequenceNum` resets (is `<= lastSequenceNum` for the same key), a
@@ -42,7 +48,7 @@ export interface StopContinuationGuard {
 }
 
 /** File-backed per-turn continuation guard stored under `guardDir` (defaults to
- *  `PLUGIN_DATA` or `os.tmpdir()/gonk-antigravity-stop-guard`). Protects
+ *  `~/.agents/gonk/antigravity-stop-guard`). Protects
  *  against infinite `Stop` and `PostInvocation` `force_continue` loops even on
  *  runtimes that omit `continuationActive`. */
 export function createFileStopContinuationGuard(opts: {
@@ -51,7 +57,7 @@ export function createFileStopContinuationGuard(opts: {
   readonly ttlMs?: number;
   readonly now?: () => number;
 } = {}): StopContinuationGuard {
-  const dir = opts.guardDir ?? join(tmpdir(), "gonk-antigravity-stop-guard");
+  const dir = opts.guardDir ?? defaultStopGuardDir();
   const maxContinuations = opts.maxContinuationsPerTurn ?? 1;
   const ttlMs = opts.ttlMs ?? 15 * 60 * 1000;
   const now = opts.now ?? (() => Date.now());
@@ -461,7 +467,9 @@ function acquireContinuationSlot(args: {
   const guard =
     args.stopGuard ??
     createFileStopContinuationGuard({
-      ...(args.env.PLUGIN_DATA ? { guardDir: join(args.env.PLUGIN_DATA, "stop-guard") } : {}),
+      guardDir: args.env.PLUGIN_DATA
+        ? join(args.env.PLUGIN_DATA, "stop-guard")
+        : defaultStopGuardDir(args.env),
     });
   const turnKey = buildContinuationTurnKey(args.event, args.payload);
   const sequenceNum =

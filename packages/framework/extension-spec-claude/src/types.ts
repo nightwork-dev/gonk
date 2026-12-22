@@ -52,12 +52,13 @@ export interface MaterializeClaudeOptions {
   /** Optional relative path to a plugin-bundled ESM hook runner inside `outDir`
    *  (e.g. `"dist/hook-runner.mjs"`). Emits `node "${CLAUDE_PLUGIN_ROOT}/<path>"`
    *  in `hooks/hooks.json` when `hookDispatchBinary` is omitted, removing any
-   *  runtime dependency on `gonk-claude-hook` being on `$PATH`. */
+   *  runtime dependency on `gonk-claude-hook` being on `$PATH`. Defaults to
+   *  `dist/hook-runner.mjs` when that file exists. */
   hookRunnerPath?: string;
 
   /** Optional shim binary the materializer references from `hooks/hooks.json`.
    *  Default: `gonk-claude-hook` (resolved from $PATH at hook-fire time), or
-   *  `node "${CLAUDE_PLUGIN_ROOT}/<hookRunnerPath>"` when `hookRunnerPath` is set. */
+   *  `node "${CLAUDE_PLUGIN_ROOT}/<hookRunnerPath>"` when there is a runner. */
   hookDispatchBinary?: string;
 
   /** Optional canonical `skills/` sources (directories containing `SKILL.md`

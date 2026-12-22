@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import type { ExtensionSpec } from "@gonk/extension-spec";
@@ -51,6 +52,7 @@ const HOOKS_DIR = "hooks";
 const HOOKS_FILE = "hooks.json";
 const MCP_FILE = ".mcp.json";
 const DEFAULT_DISPATCH_BINARY = "gonk-claude-hook";
+const DEFAULT_HOOK_RUNNER = "dist/hook-runner.mjs";
 const UNSAFE_RUNNER_PATH_RE = /["`$\\\r\n]/;
 
 /** Names `claude plugin validate` refuses. Claude Code still loads them. */
@@ -188,11 +190,14 @@ function isPluginSpec(spec: ExtensionSpec | PluginSpec): spec is PluginSpec {
 
 function resolveDispatchBinary(opts: MaterializeClaudeOptions, pluginRoot: string): string {
   if (opts.hookDispatchBinary !== undefined) return opts.hookDispatchBinary;
-  if (opts.hookRunnerPath !== undefined) {
-    const cleanRel = opts.hookRunnerPath.replace(/^\.\//, "");
+  const hookRunnerPath =
+    opts.hookRunnerPath ??
+    (existsSync(join(pluginRoot, DEFAULT_HOOK_RUNNER)) ? DEFAULT_HOOK_RUNNER : undefined);
+  if (hookRunnerPath !== undefined) {
+    const cleanRel = hookRunnerPath.replace(/^\.\//, "");
     if (!cleanRel || UNSAFE_RUNNER_PATH_RE.test(cleanRel)) {
       throw new Error(
-        `Invalid Claude hookRunnerPath '${opts.hookRunnerPath}': contains disallowed shell characters`,
+        `Invalid Claude hookRunnerPath '${hookRunnerPath}': contains disallowed shell characters`,
       );
     }
     safeJoin(pluginRoot, cleanRel);

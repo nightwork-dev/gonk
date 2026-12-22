@@ -50,7 +50,7 @@ Both stdio entries (`{ command, args?, cwd?, env? }`) and Streamable HTTP entrie
 
 ## Running hooks & enforcement
 
-Plugins can either bundle an ESM runner at `dist/hook-runner.mjs` calling `runClaudeHookCli(specOrRuntime)` (`@gonk/extension-spec-claude/run-hook`, referenced via `hookRunnerPath: "./dist/hook-runner.mjs"`), or use the `gonk-claude-hook` CLI (which resolves `dist/hook-spec.mjs` → `dist/hook-spec.js` → `dist/hook-spec.cjs`).
+Plugins can either bundle an ESM runner at `dist/hook-runner.mjs` calling `runClaudeHookCli(specOrRuntime)` (`@gonk/extension-spec-claude/run-hook`, used when the file exists; `hookRunnerPath` names another one), or use the `gonk-claude-hook` CLI, which has to be on `PATH` (it resolves `dist/hook-spec.mjs` → `dist/hook-spec.js` → `dist/hook-spec.cjs`).
 
 - Verifies `spec.id === argv[2]` and `payload.hook_event_name` before running.
 - `after_tool` runs for calls that work and calls that fail; `ctx.toolError` holds the error of a failed one.

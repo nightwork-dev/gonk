@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -75,6 +75,25 @@ describe("runAntigravityHook", () => {
         injectSteps: [{ errorMessage: { userMessage: "No." } }],
       });
     }
+  });
+
+  it("remembers a continued turn in the owner's home", async () => {
+    const home = makeTempDir("agy-guard-home-");
+    const stop = () =>
+      runAntigravityHook(
+        { id: "w", handlers: { turn_complete: () => ({ decision: "continue" }) } },
+        {
+          specId: "w",
+          specEvent: "turn_complete",
+          authority: "enforcing",
+          antigravityEvent: "Stop",
+          env: { HOME: home },
+          payload: { hookEventName: "Stop", conversationId: "c", lastUserInput: "go" },
+        },
+      );
+    expect(await stop()).toEqual({ decision: "continue" });
+    expect(await stop()).toEqual({});
+    expect(readdirSync(join(home, ".agents", "gonk", "antigravity-stop-guard"))).toHaveLength(1);
   });
 
   it("clamps side-effect handlers to empty output even if they return a decision", async () => {

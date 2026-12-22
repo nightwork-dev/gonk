@@ -297,4 +297,13 @@ describe("@gonk/extension-spec/plugin & /node", () => {
     write("ref.md");
     expect(readFileSync(join(pluginRoot, "skills", "ref.md"), "utf8")).toBe("ref.md");
   });
+
+  it("quotes a description that YAML would cut short or read as another type", () => {
+    const line = (description: string) =>
+      renderSkillMarkdown({ name: "s", description, body: "" }).split("\n")[2];
+    for (const text of ["Fix issue #123", "42", "null", "yes", "Note: read", "ends with:"]) {
+      expect(line(text)).toBe(`description: ${JSON.stringify(text)}`);
+    }
+    expect(line("Send a message, then wait.")).toBe("description: Send a message, then wait.");
+  });
 });
